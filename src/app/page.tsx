@@ -1,0 +1,638 @@
+"use client";
+import "./market.css";
+import { useEffect, useMemo, useState, useRef } from "react";
+import {
+  LayoutDashboard,
+  BrainCircuit,
+  ChartNoAxesCombined,
+  Database,
+  ChevronDown,
+  RefreshCw,
+  Settings2,
+  Info,
+  TrendingUp,
+  TrendingDown,
+  History,
+  Download,
+  X,
+  Check,
+  ArrowUpRight,
+  ArrowDownRight,
+  Upload,
+  Bitcoin,
+  Clock3,
+  SlidersHorizontal,
+  Activity,
+  ChevronLeft,
+  ChevronRight,
+} from "lucide-react";
+import { base, Coin, demo, fit, parse, Config } from "./engine";
+import { Chart, Meter, num, sign, time } from "./chart";
+const defaults: Config = {
+  horizon: 5,
+  fee: 0.1,
+  slip: 0.02,
+  threshold: 60,
+  epochs: 35,
+};
+const tabs = ["Огляд", "Навчання", "Бектест"];
+const names = ["Демо", "Binance", "CSV"];
+const windows = [1, 3, 5, 10, 15];
+export default function Market() {
+  const [coin, pair] = useState<Coin>("BTC"),
+    [bars, load] = useState(() => demo("BTC")),
+    [source, mode] = useState(0),
+    [cfg, set] = useState(defaults),
+    [draft, edit] = useState(defaults),
+    [modal, show] = useState(""),
+    [busy, wait] = useState(false),
+    [err, warn] = useState(""),
+    [page, go] = useState(0),
+    [tab, view] = useState(0),
+    [filter, choose] = useState("all");
+  const dialog = useRef<HTMLDialogElement>(null),
+    file = useRef<HTMLInputElement>(null);
+  const result = useMemo(() => fit(bars, cfg), [bars, cfg]);
+  const { log, acc, net, dd, baseline, trades, p, rsi } = result;
+  const up = p >= 0.5,
+    score = 100 * Math.max(p, 1 - p),
+    current = bars.at(-1)!,
+    stamp = current.t + 60000,
+    period = bars.slice(-60),
+    change = (current.c / period[0].o - 1) * 100;
+  function open(m: string) {
+    warn("");
+    edit(cfg);
+    show(m);
+  }
+  useEffect(() => {
+    if (modal) dialog.current?.showModal();
+    else dialog.current?.close();
+  }, [modal]);
+  useEffect(() => {
+    go(0);
+  }, [result, filter, tab]);
+  async function changeSource(kind: number, symbol = coin, f?: File) {
+    wait(true);
+    warn("");
+    try {
+      let next;
+      if (kind === 1) {
+        const r = await fetch("/api/market?symbol=" + symbol);
+        if (!r.ok)
+          throw Error(
+            "Binance недоступний. Перевірте з’єднання або імпортуйте CSV. Дані не змінено.",
+          );
+        next = parse(await r.json());
+      } else if (f) {
+        if (f.size > 10000000) throw Error("Розмір файлу — до 10 МБ.");
+        const lines = (await f.text()).trim().split(/\r?\n/);
+        if (!/^\d/.test(lines[0])) lines.shift();
+        next = parse(
+          lines.map((line) =>
+            line.split(/[,;]/).map((s) => (s.trim() ? Number(s) : NaN)),
+          ),
+        );
+      } else next = demo(symbol);
+      load(next);
+      mode(kind);
+      pair(symbol);
+      show("");
+    } catch (e) {
+      show("data");
+      warn((e as Error).message);
+    } finally {
+      wait(false);
+    }
+  }
+  function csv() {
+    const a = document.createElement("a");
+    a.download = coin + "-test.csv";
+    a.href = URL.createObjectURL(
+      new Blob(
+        [
+          [
+            "source,symbol,utc,horizon_min,open,close,direction,confidence_pct,correct,active,net_pct",
+            ...log.map((v) =>
+              [
+                names[source],
+                coin,
+                new Date(v.t).toISOString(),
+                cfg.horizon,
+                v.price,
+                v.close,
+                v.up ? "up" : "down",
+                v.confidence,
+                v.hit,
+                v.active,
+                v.active ? v.net * 100 : "",
+              ].join(","),
+            ),
+          ].join("\n"),
+        ],
+        { type: "text/csv" },
+      ),
+    );
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }
+  const rows = log.filter(
+    (v) =>
+      filter === "all" ||
+      (filter === "active" ? v.active : filter === "hit" ? v.hit : !v.hit),
+  );
+  const count = tab === 2 ? 15 : 6;
+  const selectWindow = (
+    <label className="window">
+      <select
+        aria-label="Горизонт прогнозу"
+        value={cfg.horizon}
+        onChange={(e) => set({ ...cfg, horizon: +e.target.value })}
+      >
+        {windows.map((w) => (
+          <option value={w} key={w}>
+            {w} хв
+          </option>
+        ))}
+      </select>
+      <ChevronDown />
+    </label>
+  );
+  const fields = (
+    <>
+      <label>
+        Горизонт прогнозу
+        <select
+          value={draft.horizon}
+          onChange={(e) => edit({ ...draft, horizon: +e.target.value })}
+        >
+          {windows.map((v) => (
+            <option key={v} value={v}>
+              {v} хв
+            </option>
+          ))}
+        </select>
+      </label>
+      {(
+        [
+          ["epochs", "Епохи навчання", 1, 100, 1],
+          ["threshold", "Поріг для симуляції, %", 50, 100, 1],
+          ["fee", "Комісія за сторону, %", 0, 2, 0.001],
+          ["slip", "Спред і прослизання за сторону, %", 0, 2, 0.001],
+        ] as const
+      ).map(([key, title, min, max, step]) => (
+        <label key={key}>
+          {title}
+          <input
+            type="number"
+            required
+            min={min}
+            max={max}
+            step={step}
+            value={Number.isNaN(draft[key]) ? "" : draft[key]}
+            onChange={(e) => edit({ ...draft, [key]: e.target.valueAsNumber })}
+          />
+        </label>
+      ))}
+    </>
+  );
+  const form = (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        set({ ...draft });
+        show("");
+        view(2);
+      }}
+    >
+      {fields}
+      <button className="cta">
+        <BrainCircuit />
+        Навчити й перевірити
+      </button>
+    </form>
+  );
+  return (
+    <>
+      <header>
+        <div className="wrap top">
+          <button className="brand" onClick={() => view(0)}>
+            <svg viewBox="0 0 38 36">
+              <path
+                fill="currentColor"
+                d="M1 25L14 3h8L9 25zm11 7L28 4h8L20 32zm12 0 12-20v13l-4 7z"
+              />
+            </svg>
+            Scalp<b>IQ</b>
+          </button>
+          <nav>
+            {[LayoutDashboard, BrainCircuit, ChartNoAxesCombined].map(
+              (Icon, i) => (
+                <button
+                  key={i}
+                  className={tab === i ? "active" : ""}
+                  onClick={() => {
+                    edit(cfg);
+                    view(i);
+                  }}
+                >
+                  <Icon />
+                  {tabs[i]}
+                </button>
+              ),
+            )}
+          </nav>
+          <button
+            className="source"
+            disabled={busy}
+            onClick={() => open("data")}
+          >
+            <i className={source ? "connected" : ""} />
+            {busy ? "Завантаження" : source ? names[source] : "Демо-дані"}
+            <ChevronDown />
+          </button>
+          <button
+            className="box"
+            title="Параметри моделі"
+            onClick={() => open("settings")}
+          >
+            <Settings2 />
+          </button>
+        </div>
+      </header>
+      <main className="wrap">
+        <div className="ticker">
+          <button className="pair" onClick={() => open("coin")}>
+            <span className={"coin " + coin}>
+              {coin === "BTC" ? <Bitcoin /> : coin === "ETH" ? "♦" : "S"}
+            </span>
+            {coin}
+            <span>/USDT</span>
+            <ChevronDown />
+          </button>
+          <div className="price">
+            {num(current.c)}
+            <small className={change >= 0 ? "pos" : "neg"}>
+              {change >= 0 ? <ArrowUpRight /> : <ArrowDownRight />}
+              {sign(change)}
+            </small>
+          </div>
+          <div className="metrics">
+            {[
+              ["Макс. · 1г", Math.max(...period.map((x) => x.h))],
+              ["Мін. · 1г", Math.min(...period.map((x) => x.l))],
+              ["Обсяг · 1г", period.reduce((a, v) => a + v.v, 0)],
+            ].map(([label, v]) => (
+              <div key={label}>
+                {label}
+                <strong>
+                  {num(+v)}
+                  {String(label).startsWith("Об") ? " " + coin : ""}
+                </strong>
+              </div>
+            ))}
+          </div>
+          <div className="stamp">
+            <Clock3 />
+            {time(stamp)} UTC
+            <button
+              className={busy ? "spin" : ""}
+              title={source === 1 ? "Оновити котирування" : "Джерела даних"}
+              disabled={busy}
+              onClick={() => (source === 1 ? changeSource(1) : open("data"))}
+            >
+              {source === 1 ? <RefreshCw /> : <Database />}
+            </button>
+          </div>
+        </div>
+        {tab === 0 ? (
+          <div className="dashboard">
+            <Chart bars={bars} />
+            <section className="card forecast">
+              <div className="bar">
+                <h2>
+                  <BrainCircuit />
+                  Прогноз ШІ
+                </h2>
+                <button title="Про прогноз" onClick={() => open("info")}>
+                  <Info />
+                </button>
+                {selectWindow}
+              </div>
+              <Meter value={score} shade={up ? "var(--green)" : "var(--red)"} />
+              <div className={"trend " + (up ? "pos" : "neg")}>
+                {up ? <TrendingUp /> : <TrendingDown />}
+                {up ? "Зростання" : "Зниження"}
+              </div>
+              <div className="indicators">
+                <div>
+                  RSI (14)<b>{num(rsi, 1)}</b>
+                </div>
+                <div>
+                  Тренд EMA 9/21
+                  <b className={result.fast >= result.slow ? "green" : "red"}>
+                    {result.fast >= result.slow ? "Висхідний" : "Низхідний"}
+                  </b>
+                </div>
+                <div>
+                  Точність на тесті
+                  <button title="Про точність" onClick={() => open("info")}>
+                    <Info />
+                  </button>
+                  <b>{num(acc, 1)}%</b>
+                </div>
+              </div>
+            </section>
+          </div>
+        ) : tab === 1 ? (
+          <div className="dashboard training">
+            <section className="card prose">
+              <h2>
+                <BrainCircuit />
+                Локальне навчання
+              </h2>
+              <p>
+                Модель логістичної регресії починає з нульових ваг. Вона оцінює
+                напрямок ціни через {cfg.horizon} хв за змінами ціни, трендом
+                EMA, RSI, формою свічки, обсягом і волатильністю. Готові моделі
+                та ключі API не потрібні.
+              </p>
+              <h3>
+                {names[source]} · {coin}/USDT · {bars.length} свічок 1 хв
+              </h3>
+              <p>
+                {new Date(bars[0].t)
+                  .toISOString()
+                  .slice(0, 16)
+                  .replace("T", " ")}{" "}
+                — {new Date(stamp).toISOString().slice(0, 16).replace("T", " ")}{" "}
+                UTC
+              </p>
+              <div className="split" />
+              <div className="row">
+                <span>Навчання · {result.split}</span>Тест ·{" "}
+                {bars.length - result.split}
+              </div>
+              <p>
+                Перші 75% даних використовуються для підбору ваг і нормалізації,
+                останні 25% — тільки для оцінки. Пропускаємо початковий розігрів
+                і приклади, що перетинають межу тесту. Підбір налаштувань за
+                результатами тесту потребує нової незалежної перевірки.
+              </p>
+              <button className="outline" onClick={() => open("data")}>
+                <Upload />
+                Змінити дані
+              </button>
+            </section>
+            <section className="card prose">
+              <h2>
+                <SlidersHorizontal />
+                Параметри
+              </h2>
+              {form}
+            </section>
+          </div>
+        ) : (
+          <section className="card prose">
+            <div className="row">
+              <h2>
+                <Activity />
+                Бектест · {cfg.horizon} хв
+              </h2>
+              <button className="outline" onClick={() => open("settings")}>
+                <Settings2 />
+                Параметри
+              </button>
+            </div>
+            <div className="stats">
+              {[
+                ["Точність", num(acc, 1) + "%"],
+                ["Частка більшого класу", num(baseline, 1) + "%"],
+                ["Угоди", trades],
+                [
+                  "Прибуткові",
+                  trades ? num((result.wins / trades) * 100, 1) + "%" : "—",
+                ],
+                ["Після витрат", sign(net)],
+                ["Макс. просадка", num(dd) + "%"],
+              ].map(([s, v]) => (
+                <div key={s}>
+                  {s}
+                  <strong>{v}</strong>
+                </div>
+              ))}
+            </div>
+            <p>
+              Симуляція long/short без плеча на весь умовний капітал. Вхід за
+              відкриттям наступної хвилини, вихід через {cfg.horizon} хв, без
+              перекриття угод. Поріг оцінки — {cfg.threshold}%. Витрати за повну
+              угоду: {num((cfg.fee + cfg.slip) * 2, 3)}%. Затримки, доступність
+              шорту та ліквідність не враховані. Точність рахується для всіх{" "}
+              {log.length} прогнозів, не лише угод.
+            </p>
+          </section>
+        )}
+        {tab !== 1 && (
+          <section className="card journal">
+            <div className="bar">
+              <h2>
+                <History />
+                Історія прогнозів
+              </h2>
+              <label className="window">
+                <select
+                  value={filter}
+                  onChange={(e) => choose(e.target.value)}
+                  aria-label="Фільтр прогнозів"
+                >
+                  <option value="all">Усі прогнози</option>
+                  <option value="active">Угоди</option>
+                  <option value="hit">Правильні</option>
+                  <option value="miss">Помилкові</option>
+                </select>
+                <ChevronDown />
+              </label>
+              <button title="Експорт CSV" className="box" onClick={csv}>
+                <Download />
+              </button>
+            </div>
+            <div className="scroll">
+              <table>
+                <thead>
+                  <tr>
+                    {[
+                      "Час (UTC)",
+                      "Пара",
+                      "Прогноз",
+                      "Оцінка ШІ",
+                      "Ціна входу",
+                      "Ціна виходу",
+                      "Результат",
+                      ...(tab === 2 ? ["Після витрат"] : []),
+                    ].map((t) => (
+                      <th key={t}>{t}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.slice(page * count, (page + 1) * count).map((v) => (
+                    <tr key={v.t}>
+                      <td title={new Date(v.t).toISOString()}>{time(v.t)}</td>
+                      <td>{coin}/USDT</td>
+                      <td>
+                        <span className={v.up ? "green" : "red"}>
+                          {v.up ? <TrendingUp /> : <TrendingDown />}
+                          {v.up ? "Зростання" : "Зниження"}
+                        </span>
+                      </td>
+                      <td>{num(v.confidence, 1)}%</td>
+                      <td>{num(v.price)}</td>
+                      <td>{num(v.close)}</td>
+                      <td>
+                        <span className={v.hit ? "pos" : "neg"}>
+                          {v.hit ? <Check /> : <X />}
+                          {v.hit ? "Вірно" : "Хибно"}
+                        </span>
+                      </td>
+                      {tab === 2 && (
+                        <td>{v.active ? sign(v.net * 100) : "—"}</td>
+                      )}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="pages">
+              {!rows.length
+                ? "Немає прогнозів"
+                : `${page * count + 1}–${Math.min(rows.length, (page + 1) * count)} з ${rows.length}`}
+              <button disabled={!page} onClick={() => go(page - 1)}>
+                <ChevronLeft />
+              </button>
+              <button
+                disabled={(page + 1) * count >= rows.length}
+                onClick={() => go(page + 1)}
+              >
+                <ChevronRight />
+              </button>
+            </div>
+          </section>
+        )}
+        <footer>
+          {source ? `Зріз ${names[source]}` : "Синтетичні демо-дані"} ·{" "}
+          {new Date(stamp).toISOString().slice(0, 10)} · Дослідницька модель, не
+          торговий сигнал. <a href="/agent">Lumo ↗</a>
+        </footer>
+      </main>
+      <dialog
+        ref={dialog}
+        onCancel={() => show("")}
+        onClick={(e) => {
+          if (e.target === dialog.current) show("");
+        }}
+      >
+        <div className="prose">
+          <div className="row">
+            <h2>
+              {
+                {
+                  settings: "Параметри моделі",
+                  data: "Джерело даних",
+                  coin: "Торгова пара",
+                  info: "Як читати прогноз",
+                }[modal]
+              }
+            </h2>
+            <button onClick={() => show("")}>
+              <X />
+            </button>
+          </div>
+          {modal === "data" && (
+            <>
+              <p>
+                Пара: {coin}/USDT. Оберіть джерело для навчання й перевірки
+                моделі.
+              </p>
+              {[
+                "Синтетичне демо",
+                "Binance · зріз останніх свічок",
+                "Імпорт CSV з комп’ютера",
+              ].map((t, i) => (
+                <button
+                  className="option"
+                  disabled={busy}
+                  key={i}
+                  onClick={() =>
+                    i === 2 ? file.current?.click() : changeSource(i)
+                  }
+                >
+                  {i === 2 ? <Upload /> : <Database />}
+                  {t}
+                  {source === i && <Check />}
+                </button>
+              ))}
+              <input
+                hidden
+                ref={file}
+                type="file"
+                accept=".csv"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) changeSource(2, coin, f);
+                  e.target.value = "";
+                }}
+              />
+              <p>
+                CSV: timestamp,open,high,low,close,volume. Час Unix у секундах
+                або мс. 500–50 000 закритих свічок по 1 хв від старих до нових.
+                Файл обробляється у браузері. Binance оновлюється вручну.
+              </p>
+              {busy && "Завантаження…"}
+              {err && <div className="red">{err}</div>}
+            </>
+          )}
+          {modal === "coin" && (
+            <>
+              {source === 2 && <p>Зміна пари поверне демо-дані.</p>}
+              {Object.keys(base).map((c) => (
+                <button
+                  className="option"
+                  key={c}
+                  disabled={busy}
+                  onClick={() => changeSource(source === 1 ? 1 : 0, c as Coin)}
+                >
+                  {c}/USDT {c === coin && <Check />}
+                </button>
+              ))}
+            </>
+          )}
+          {modal === "settings" && form}
+          {modal === "info" && (
+            <>
+              <p>
+                Прогноз від {time(stamp)} UTC на наступні {cfg.horizon} хв.
+                Оцінка — вихід класифікатора для ймовірнішого напрямку, а не
+                перевірена ймовірність прибутку. Незмінна ціна належить до класу
+                зниження.
+              </p>
+              <p>
+                Точність — частка правильних напрямків на останніх 25% свічок.
+                Індикатори прогнозу завжди розраховано на хвилинних даних. Зміна
+                інтервалу графіка не змінює горизонт моделі.
+              </p>
+              <button
+                className="cta"
+                onClick={() => {
+                  show("");
+                  view(2);
+                }}
+              >
+                Переглянути бектест
+              </button>
+            </>
+          )}
+        </div>
+      </dialog>
+    </>
+  );
+}
