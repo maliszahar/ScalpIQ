@@ -203,6 +203,21 @@ export default function Market() {
       setHist((s) => ({ ...s, busy: false }));
     }
   }
+  function downloadBars() {
+    const a = document.createElement("a");
+    a.download = coin + "-1m.csv";
+    a.href = URL.createObjectURL(
+      new Blob(
+        [
+          "timestamp,open,high,low,close,volume\n" +
+            bars.map((b) => [b.t, b.o, b.h, b.l, b.c, b.v].join(",")).join("\n"),
+        ],
+        { type: "text/csv" },
+      ),
+    );
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }
   function csv() {
     const a = document.createElement("a");
     a.download = coin + "-test.csv";
@@ -557,6 +572,10 @@ export default function Market() {
                 <Upload />
                 Змінити дані
               </button>
+              <button className="outline" onClick={downloadBars}>
+                <Download />
+                Скачати дані (CSV)
+              </button>
             </section>
             <section className="card prose">
               <h2>
@@ -814,6 +833,11 @@ export default function Market() {
               )}
               {busy && "Завантаження…"}
               {err && <div className="red">{err}</div>}
+              <button className="outline" onClick={downloadBars}>
+                <Download />
+                Скачати завантажені свічки ({bars.length.toLocaleString("uk-UA")}
+                ) у CSV
+              </button>
             </>
           )}
           {modal === "coin" && (

@@ -1,5 +1,5 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { Config, demo, fit, parse } from "./engine";
 import { num, sign } from "./chart";
 import {
@@ -12,6 +12,7 @@ import {
   AlertTriangle,
   RefreshCw,
   Info,
+  Download,
 } from "lucide-react";
 
 type Lite = {
@@ -173,18 +174,58 @@ export default function Scan({
     }
   }
 
-  const sorted = useMemo(
-    () =>
-      rows
-        .filter((r) => filter !== "model" || r.res)
-        .map((r) => ({ r, sc: scores(r) }))
-        .sort((a, b) => b.sc.total - a.sc.total),
-    [rows, filter],
-  );
-  const picks = useMemo(() => {
-    const withModel = sorted.filter((x) => x.r.res);
-    return (withModel.length >= 3 ? withModel : sorted).slice(0, 3);
-  }, [sorted]);
+  function exportCsv() {
+    const header = [
+      "pair",
+      "price",
+      "change_24h_pct",
+      "volume_24h_usd",
+      "range_pct",
+      "prediction",
+      "confidence_pct",
+      "test_acc_pct",
+      "baseline_pct",
+      "net_after_costs_pct",
+      "liquidity",
+      "volatility",
+      "edge",
+      "score",
+    ];
+    const lines = sorted.map(({ r, sc }) =>
+      [
+        r.s,
+        r.p,
+        r.c,
+        r.q,
+        sc.rng,
+        r.res ? (r.res.up ? "up" : "down") : "",
+        r.res ? r.res.conf : "",
+        r.res ? r.res.acc : "",
+        r.res ? r.res.baseline : "",
+        r.res ? r.res.net : "",
+        sc.liq,
+        sc.vols,
+        sc.edge,
+        sc.total,
+      ].join(","),
+    );
+    const a = document.createElement("a");
+    a.download = "scalpiq-scan.csv";
+    a.href = URL.createObjectURL(
+      new Blob(["\ufeff" + [header.join(","), ...lines].join("\n")], {
+        type: "text/csv",
+      }),
+    );
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }
+
+  const sorted = rows
+    .filter((r) => filter !== "model" || r.res)
+    .map((r) => ({ r, sc: scores(r) }))
+    .sort((a, b) => b.sc.total - a.sc.total);
+  const withModel = sorted.filter((x) => x.r.res);
+  const picks = (withModel.length >= 3 ? withModel : sorted).slice(0, 3);
 
   return (
     <section className="card prose scan">
@@ -238,6 +279,15 @@ export default function Scan({
             <option value="model">Тільки з прогнозом</option>
           </select>
         </label>
+        <button
+          className="outline"
+          disabled={!sorted.length}
+          onClick={exportCsv}
+          title="Зберегти таблицю сканера у CSV"
+        >
+          <Download />
+          Скачати CSV
+        </button>
         {seen > 0 && (
           <span className="mini">
             Проскановано пар з обсягом &gt; 100k $: {seen} · показано{" "}
