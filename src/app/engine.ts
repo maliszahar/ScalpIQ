@@ -6,7 +6,35 @@ export type Bar = {
   c: number;
   v: number;
 };
-export const base = { BTC: 96532, ETH: 3220, SOL: 158 };
+export const base = {
+  BTC: 96532,
+  ETH: 3220,
+  SOL: 158,
+  XRP: 2.35,
+  DOGE: 0.38,
+  ADA: 1.02,
+  AVAX: 42.5,
+  LINK: 25.6,
+  DOT: 7.4,
+  TRX: 0.26,
+  LTC: 108,
+  BCH: 545,
+  NEAR: 5.9,
+  APT: 9.6,
+  ARB: 0.82,
+  OP: 1.95,
+  SUI: 4.3,
+  SEI: 0.48,
+  INJ: 24.5,
+  TIA: 5.6,
+  ATOM: 6.7,
+  UNI: 13.8,
+  AAVE: 320,
+  PEPE: 0.000021,
+  SHIB: 0.000023,
+  TON: 5.5,
+  TRUMP: 28.4,
+};
 export type Coin = keyof typeof base;
 function hash(s: string) {
   let h = 0;

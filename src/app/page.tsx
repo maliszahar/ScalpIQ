@@ -71,6 +71,7 @@ export default function Market() {
     [page, go] = useState(0),
     [tab, view] = useState(0),
     [filter, choose] = useState("all"),
+    [typed, find] = useState(""),
     [hist, setHist] = useState({ busy: false, done: 0, target: 0, days: 30 });
   const dialog = useRef<HTMLDialogElement>(null),
     file = useRef<HTMLInputElement>(null),
@@ -105,6 +106,7 @@ export default function Market() {
     rewardPct = (Math.abs(planTp - entry) / entry) * 100;
   function open(m: string) {
     warn("");
+    if (m === "coin") find("");
     edit(cfg);
     show(m);
   }
@@ -842,17 +844,60 @@ export default function Market() {
           )}
           {modal === "coin" && (
             <>
-              {source === 2 && <p>Зміна пари поверне демо-дані.</p>}
-              {Object.keys(base).map((c) => (
-                <button
-                  className="option"
-                  key={c}
-                  disabled={busy}
-                  onClick={() => changeSource(source === 1 ? 1 : 0, c)}
-                >
-                  {c}/USDT {c === coin && <Check />}
+              <p>
+                Працює з <b>будь-якою парою Binance</b>. Введіть тикер
+                латиницею — наприклад DOGE, PEPE або 1000PEPE.
+              </p>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const sym = typed.trim().toUpperCase();
+                  if (!/^[A-Z0-9]{2,12}$/.test(sym)) {
+                    warn(
+                      "Введіть тикер латиницею без пробілів, наприклад DOGE.",
+                    );
+                    return;
+                  }
+                  changeSource(source === 1 ? 1 : 0, sym);
+                }}
+              >
+                <label>
+                  Будь-яка пара
+                  <input
+                    value={typed}
+                    placeholder="Напр. DOGE, PEPE, 1000PEPE"
+                    onChange={(e) => {
+                      find(e.target.value.toUpperCase());
+                      warn("");
+                    }}
+                  />
+                </label>
+                <button className="cta" disabled={busy}>
+                  Завантажити пару
                 </button>
-              ))}
+              </form>
+              {source === 2 && <p>Зміна пари поверне демо-дані.</p>}
+              <p className="mini">
+                Популярні пари
+                {typed.trim() ? ` (фільтр «${typed.trim()}»)` : ""}:
+              </p>
+              {Object.keys(base)
+                .filter((c) => c.includes(typed.trim()))
+                .map((c) => (
+                  <button
+                    className="option"
+                    key={c}
+                    disabled={busy}
+                    onClick={() => changeSource(source === 1 ? 1 : 0, c)}
+                  >
+                    {c}/USDT {c === coin && <Check />}
+                  </button>
+                ))}
+              <p>
+                Повний список монет — у вкладці «Сканер»: там усі пари Binance
+                з оцінкою можливостей, і кожну можна відкрити в Огляді одним
+                кліком.
+              </p>
             </>
           )}
           {modal === "settings" && form}
