@@ -25,9 +25,13 @@ import {
   Activity,
   ChevronLeft,
   ChevronRight,
+  BookOpen,
+  ScanSearch,
 } from "lucide-react";
-import { base, Coin, demo, fit, parse, Config } from "./engine";
+import { base, demo, fit, parse, Config } from "./engine";
 import { Chart, Meter, num, sign, time } from "./chart";
+import Guide from "./guide";
+import Scan from "./scan";
 const defaults: Config = {
   horizon: 5,
   fee: 0.1,
@@ -35,11 +39,12 @@ const defaults: Config = {
   threshold: 60,
   epochs: 35,
 };
-const tabs = ["Огляд", "Навчання", "Бектест"];
+const tabs = ["Огляд", "Сканер", "Навчання", "Бектест"];
+const icons = [LayoutDashboard, ScanSearch, BrainCircuit, ChartNoAxesCombined];
 const names = ["Демо", "Binance", "CSV"];
 const windows = [1, 3, 5, 10, 15];
 export default function Market() {
-  const [coin, pair] = useState<Coin>("BTC"),
+  const [coin, pair] = useState<string>("BTC"),
     [bars, load] = useState(() => demo("BTC")),
     [source, mode] = useState(0),
     [cfg, set] = useState(defaults),
@@ -72,7 +77,12 @@ export default function Market() {
   useEffect(() => {
     go(0);
   }, [result, filter, tab]);
-  async function changeSource(kind: number, symbol = coin, f?: File) {
+  async function changeSource(
+    kind: number,
+    symbol = coin,
+    f?: File,
+    price?: number,
+  ) {
     wait(true);
     warn("");
     try {
@@ -93,14 +103,16 @@ export default function Market() {
             line.split(/[,;]/).map((s) => (s.trim() ? Number(s) : NaN)),
           ),
         );
-      } else next = demo(symbol);
+      } else next = demo(symbol, price);
       load(next);
       mode(kind);
       pair(symbol);
       show("");
+      return true;
     } catch (e) {
       show("data");
       warn((e as Error).message);
+      return false;
     } finally {
       wait(false);
     }
@@ -141,7 +153,7 @@ export default function Market() {
       filter === "all" ||
       (filter === "active" ? v.active : filter === "hit" ? v.hit : !v.hit),
   );
-  const count = tab === 2 ? 15 : 6;
+  const count = tab === 3 ? 15 : 6;
   const selectWindow = (
     <label className="window">
       <select
@@ -202,7 +214,7 @@ export default function Market() {
         e.preventDefault();
         set({ ...draft });
         show("");
-        view(2);
+        view(3);
       }}
     >
       {fields}
@@ -226,21 +238,19 @@ export default function Market() {
             Scalp<b>IQ</b>
           </button>
           <nav>
-            {[LayoutDashboard, BrainCircuit, ChartNoAxesCombined].map(
-              (Icon, i) => (
-                <button
-                  key={i}
-                  className={tab === i ? "active" : ""}
-                  onClick={() => {
-                    edit(cfg);
-                    view(i);
-                  }}
-                >
-                  <Icon />
-                  {tabs[i]}
-                </button>
-              ),
-            )}
+            {icons.map((Icon, i) => (
+              <button
+                key={i}
+                className={tab === i ? "active" : ""}
+                onClick={() => {
+                  edit(cfg);
+                  view(i);
+                }}
+              >
+                <Icon />
+                {tabs[i]}
+              </button>
+            ))}
           </nav>
           <button
             className="source"
@@ -250,6 +260,14 @@ export default function Market() {
             <i className={source ? "connected" : ""} />
             {busy ? "Завантаження" : source ? names[source] : "Демо-дані"}
             <ChevronDown />
+          </button>
+          <button
+            className="help"
+            title="Інструкція: як учитися та користуватися"
+            onClick={() => open("guide")}
+          >
+            <BookOpen />
+            Інструкція
           </button>
           <button
             className="box"
@@ -264,7 +282,7 @@ export default function Market() {
         <div className="ticker">
           <button className="pair" onClick={() => open("coin")}>
             <span className={"coin " + coin}>
-              {coin === "BTC" ? <Bitcoin /> : coin === "ETH" ? "♦" : "S"}
+              {coin === "BTC" ? <Bitcoin /> : coin === "ETH" ? "♦" : coin[0]}
             </span>
             {coin}
             <span>/USDT</span>
@@ -305,6 +323,14 @@ export default function Market() {
             </button>
           </div>
         </div>
+        <div className={tab === 1 ? "" : "hide"}>
+          <Scan
+            cfg={cfg}
+            onPick={async (sym, live, p) => {
+              if (await changeSource(live ? 1 : 0, sym, undefined, p)) view(0);
+            }}
+          />
+        </div>
         {tab === 0 ? (
           <div className="dashboard">
             <Chart bars={bars} />
@@ -344,7 +370,7 @@ export default function Market() {
               </div>
             </section>
           </div>
-        ) : tab === 1 ? (
+        ) : tab === 2 ? (
           <div className="dashboard training">
             <section className="card prose">
               <h2>
@@ -392,7 +418,7 @@ export default function Market() {
               {form}
             </section>
           </div>
-        ) : (
+        ) : tab === 3 ? (
           <section className="card prose">
             <div className="row">
               <h2>
@@ -431,8 +457,8 @@ export default function Market() {
               {log.length} прогнозів, не лише угод.
             </p>
           </section>
-        )}
-        {tab !== 1 && (
+        ) : null}
+        {(tab === 0 || tab === 3) && (
           <section className="card journal">
             <div className="bar">
               <h2>
@@ -468,7 +494,7 @@ export default function Market() {
                       "Ціна входу",
                       "Ціна виходу",
                       "Результат",
-                      ...(tab === 2 ? ["Після витрат"] : []),
+                      ...(tab === 3 ? ["Після витрат"] : []),
                     ].map((t) => (
                       <th key={t}>{t}</th>
                     ))}
@@ -494,7 +520,7 @@ export default function Market() {
                           {v.hit ? "Вірно" : "Хибно"}
                         </span>
                       </td>
-                      {tab === 2 && (
+                      {tab === 3 && (
                         <td>{v.active ? sign(v.net * 100) : "—"}</td>
                       )}
                     </tr>
@@ -526,6 +552,7 @@ export default function Market() {
       </main>
       <dialog
         ref={dialog}
+        className={modal === "guide" ? "wide" : ""}
         onCancel={() => show("")}
         onClick={(e) => {
           if (e.target === dialog.current) show("");
@@ -540,6 +567,7 @@ export default function Market() {
                   data: "Джерело даних",
                   coin: "Торгова пара",
                   info: "Як читати прогноз",
+                  guide: "Інструкція: як учитися",
                 }[modal]
               }
             </h2>
@@ -599,7 +627,7 @@ export default function Market() {
                   className="option"
                   key={c}
                   disabled={busy}
-                  onClick={() => changeSource(source === 1 ? 1 : 0, c as Coin)}
+                  onClick={() => changeSource(source === 1 ? 1 : 0, c)}
                 >
                   {c}/USDT {c === coin && <Check />}
                 </button>
@@ -624,13 +652,14 @@ export default function Market() {
                 className="cta"
                 onClick={() => {
                   show("");
-                  view(2);
+                  view(3);
                 }}
               >
                 Переглянути бектест
               </button>
             </>
           )}
+          {modal === "guide" && <Guide />}
         </div>
       </dialog>
     </>
