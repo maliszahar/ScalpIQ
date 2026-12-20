@@ -72,6 +72,7 @@ export default function Market() {
     [tab, view] = useState(0),
     [filter, choose] = useState("all"),
     [typed, find] = useState(""),
+    [jOpen, setJOpen] = useState(true),
     [hist, setHist] = useState({ busy: false, done: 0, target: 0, days: 30 });
   const dialog = useRef<HTMLDialogElement>(null),
     file = useRef<HTMLInputElement>(null),
@@ -438,6 +439,7 @@ export default function Market() {
             onPick={async (sym, live, p) => {
               if (await changeSource(live ? 1 : 0, sym, undefined, p)) view(0);
             }}
+            onGuide={() => open("guide")}
           />
         </div>
         {tab === 0 ? (
@@ -462,7 +464,7 @@ export default function Market() {
               <div
                 className={"plan " + (signal ? (up ? "up" : "down") : "wait")}
               >
-                <div className="mini">Торговий план</div>
+                <div className="mini">ШІ-сигнал · Торговий план</div>
                 <div className="signal">
                   {signal ? (
                     up ? (
@@ -499,7 +501,10 @@ export default function Market() {
                   </div>
                   <div>
                     Вихід за часом
-                    <b>{cfg.horizon} хв</b>
+                    <b>
+                      {cfg.horizon} хв · до{" "}
+                      {time(stamp + cfg.horizon * 60000)} UTC
+                    </b>
                   </div>
                 </div>
                 <p className="mini">
@@ -635,7 +640,12 @@ export default function Market() {
         {(tab === 0 || tab === 3) && (
           <section className="card journal">
             <div className="bar">
-              <h2>
+              <h2
+                className="toggle"
+                title="Згорнути / розгорнути історію"
+                onClick={() => setJOpen(!jOpen)}
+              >
+                {jOpen ? <ChevronDown /> : <ChevronRight />}
                 <History />
                 Історія прогнозів
               </h2>
@@ -656,6 +666,7 @@ export default function Market() {
                 <Download />
               </button>
             </div>
+            {jOpen && (
             <div className="scroll">
               <table>
                 <thead>
@@ -702,6 +713,8 @@ export default function Market() {
                 </tbody>
               </table>
             </div>
+            )}
+            {jOpen && (
             <div className="pages">
               {!rows.length
                 ? "Немає прогнозів"
@@ -716,6 +729,7 @@ export default function Market() {
                 <ChevronRight />
               </button>
             </div>
+            )}
           </section>
         )}
         <footer>

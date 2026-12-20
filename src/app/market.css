@@ -1159,6 +1159,280 @@ td .outline {
   align-items: center;
   gap: 7px;
 }
+/* сканер ринку: пари + ШІ-сигнал */
+.scanhead {
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.scanhead h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.spot {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--green);
+  background: #123528;
+  border-radius: 20px;
+  padding: 4px 12px;
+  letter-spacing: 0;
+}
+.count {
+  background: #8872f8;
+  color: white;
+  border-radius: 20px;
+  font-size: 11px;
+  font-weight: 750;
+  padding: 2px 9px;
+  margin-left: 6px;
+}
+.scanmain {
+  display: grid;
+  grid-template-columns: minmax(285px, 345px) 1fr;
+  gap: 14px;
+  margin: 16px 0;
+  align-items: start;
+}
+.pairs {
+  border: var(--line);
+  border-radius: 13px;
+  padding: 14px;
+  background: #101823;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.pairs h2 {
+  font-size: 15px;
+}
+.pairsearch {
+  width: 100%;
+  padding: 9px 13px;
+  background: #0c121b;
+  color: white;
+  border: var(--line);
+  border-radius: 9px;
+}
+.pairhead {
+  display: grid;
+  grid-template-columns: 28px 1fr 0.9fr 0.8fr 0.8fr;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--muted);
+  padding: 0 6px;
+}
+.pairhead span:first-child {
+  grid-column: 1 / 3;
+}
+.pairhead span:nth-child(n + 3) {
+  text-align: right;
+}
+.pairlist {
+  max-height: 560px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.pairrow {
+  display: grid;
+  grid-template-columns: 28px 1fr 0.9fr 0.8fr 0.8fr;
+  gap: 8px;
+  align-items: center;
+  padding: 7px 6px;
+  border-radius: 9px;
+  text-align: left;
+  width: 100%;
+}
+.pairrow:hover {
+  background: #182231;
+}
+.pairrow.on {
+  background: #123528;
+}
+.pairrow .coin,
+.detailhead .coin {
+  width: 28px;
+  height: 28px;
+  font-size: 12px;
+  flex: none;
+}
+.pairname {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+  min-width: 0;
+}
+.pairname small {
+  color: var(--muted);
+  font-size: 10px;
+}
+.pairprice {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.pairrow .pos,
+.pairrow .neg {
+  justify-self: end;
+  padding: 2px 7px;
+  font-size: 11px;
+}
+.pairrow .score {
+  justify-self: end;
+}
+.minilink {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  padding: 2px 0;
+}
+.minilink:hover {
+  color: var(--green);
+}
+.minilink svg {
+  width: 14px;
+}
+.detail {
+  border: var(--line);
+  border-radius: 13px;
+  padding: 16px;
+  background: #101823;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+.detailhead {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.detailhead b {
+  font-size: 19px;
+}
+.detailprice {
+  font-size: 22px;
+  font-weight: 750;
+}
+.detailhead .outline {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.chartstub {
+  border: var(--line);
+  border-radius: 12px;
+  min-height: 320px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  padding: 20px;
+  text-align: center;
+}
+.signalcard {
+  border: var(--line);
+  border-radius: 13px;
+  padding: 16px;
+  background: #0c121b;
+}
+.sigrow {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+  margin: 12px 0;
+}
+.sigcell {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 12px;
+  align-items: flex-start;
+}
+.sigcell svg {
+  width: 15px;
+}
+.sigcell b {
+  font-size: 19px;
+  color: #edf1f8;
+}
+.sigcell b.green {
+  color: var(--green);
+}
+.sigcell b.red {
+  color: var(--red);
+}
+.fold {
+  border: var(--line);
+  border-radius: 13px;
+  margin: 12px 0;
+  background: #101823;
+  overflow: hidden;
+}
+.foldhead {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 15px 18px;
+  font-size: 14px;
+  text-align: left;
+}
+.foldhead:hover {
+  background: #182231;
+}
+.foldhead b {
+  font-size: 15px;
+}
+.foldhead svg {
+  width: 17px;
+  flex: none;
+}
+.foldbody {
+  padding: 0 18px 18px;
+}
+.foldbody .scroll {
+  max-height: 480px;
+}
+.foldbody tbody tr {
+  cursor: pointer;
+}
+.verdict {
+  border-radius: 10px;
+  padding: 12px 15px;
+  margin: 12px 0;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.verdict.good {
+  background: #123528;
+  color: var(--green);
+}
+.verdict.mid {
+  background: #2c2612;
+  color: #e8c34a;
+}
+.verdict.bad {
+  background: #35121a;
+  color: var(--red);
+}
+h2.toggle {
+  cursor: pointer;
+}
+@media (max-width: 1050px) {
+  .scanmain {
+    grid-template-columns: 1fr;
+  }
+  .pairlist {
+    max-height: 380px;
+  }
+}
 @media (max-width: 760px) {
   .help span,
   .help {

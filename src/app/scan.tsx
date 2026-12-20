@@ -1,20 +1,35 @@
 "use client";
-import { useState } from "react";
-import { Config, demo, fit, parse } from "./engine";
-import { num, sign } from "./chart";
+import { useEffect, useRef, useState } from "react";
+import { Bar, Config, demo, fit, parse } from "./engine";
+import { Chart, num, sign, time } from "./chart";
 import {
   ScanSearch,
   Sparkles,
   TrendingUp,
   TrendingDown,
   ArrowUpRight,
-  Trophy,
   AlertTriangle,
   RefreshCw,
   Info,
   Download,
+  BrainCircuit,
+  Clock3,
+  ChevronRight,
+  ChevronDown,
+  Target,
+  ShieldAlert,
+  LogIn,
+  X,
 } from "lucide-react";
 
+type Hist = {
+  t: number;
+  up: boolean;
+  conf: number;
+  hit: boolean;
+  net: number;
+  active: boolean;
+};
 type Lite = {
   conf: number;
   up: boolean;
@@ -22,6 +37,14 @@ type Lite = {
   baseline: number;
   net: number;
   trades: number;
+  wins: number;
+  stops: number;
+  tps: number;
+  timed: number;
+  atr: number;
+  end: number;
+  n: number;
+  hist: Hist[];
 };
 type Row = {
   s: string;
@@ -46,7 +69,13 @@ function scores(r: Row) {
     const profit = clamp(r.res.net / 3);
     edge = clamp(0.05 + 0.4 * skill + 0.55 * profit);
   }
-  return { liq, vols, edge, rng, total: 100 * (0.3 * liq + 0.3 * vols + 0.4 * edge) };
+  return {
+    liq,
+    vols,
+    edge,
+    rng,
+    total: 100 * (0.3 * liq + 0.3 * vols + 0.4 * edge),
+  };
 }
 const usd = (v: number) =>
   v >= 1e9
@@ -60,7 +89,6 @@ function h32(s: string) {
   for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
   return Math.abs(h);
 }
-// синтетичні дані для демо-скану: назви реальні, числа — вигадані
 const DEMO_LIST =
   "BTC ETH SOL XRP DOGE ADA AVAX LINK DOT TRX LTC BCH NEAR APT ARB OP SUI SEI INJ TIA RUNE ATOM UNI AAVE MKR LDO ALGO ICP FIL HBAR VET GRT SAND MANA AXS GALA CHZ ENS CRV SNX COMP ZRX BAT ZIL ONE IOTA KAVA ROSE FTM EGLD THETA".split(
     " ",
@@ -86,26 +114,117 @@ function demoRows(): Row[] {
     return { ...r, h: mid * (1 + rng / 200), l: mid * (1 - rng / 200) };
   });
 }
+function lite(res: ReturnType<typeof fit>, bars: Bar[]): Lite {
+  return {
+    conf: 100 * Math.max(res.p, 1 - res.p),
+    up: res.p >= 0.5,
+    acc: res.acc,
+    baseline: res.baseline,
+    net: res.net,
+    trades: res.trades,
+    wins: res.wins,
+    stops: res.stops,
+    tps: res.tps,
+    timed: res.timed,
+    atr: res.atr,
+    end: bars[bars.length - 1].t,
+    n: res.log.length,
+    hist: res.log.slice(0, 25).map((v) => ({
+      t: v.t,
+      up: v.up,
+      conf: v.confidence,
+      hit: v.hit,
+      net: v.net,
+      active: v.active,
+    })),
+  };
+}
+function Fold({
+  title,
+  hint,
+  children,
+}: {
+  title: string;
+  hint?: string;
+  children: React.ReactNode;
+}) {
+  const [open, toggle] = useState(false);
+  return (
+    <section className="fold">
+      <button className="foldhead" onClick={() => toggle(!open)}>
+        {open ? <ChevronDown /> : <ChevronRight />}
+        <b>{title}</b>
+        {hint && <span className="mini">{hint}</span>}
+      </button>
+      {open && <div className="foldbody">{children}</div>}
+    </section>
+  );
+}
+const SCOPES = [
+  ["5", "Модель: топ-5"],
+  ["10", "Модель: топ-10"],
+  ["15", "Модель: топ-15"],
+  ["25", "Модель: топ-25"],
+  ["50", "Модель: топ-50"],
+  ["all", "Модель: усі монети"],
+] as const;
 export default function Scan({
   cfg,
   onPick,
+  onGuide,
 }: {
   cfg: Config;
   onPick: (b: string, live: boolean, price: number) => void;
+  onGuide: () => void;
 }) {
   const [rows, setRows] = useState<Row[]>([]);
   const [busy, setBusy] = useState(false),
     [prog, setProg] = useState({ done: 0, total: 0 }),
     [err, setErr] = useState(""),
-    [deep, setDeep] = useState(15),
-    [filter, setFilter] = useState("all"),
+    [scope, setScope] = useState<string>("15"),
     [last, setLast] = useState<"live" | "demo">("live"),
-    [seen, setSeen] = useState(0);
+    [seen, setSeen] = useState(0),
+    [sel, setSel] = useState(""),
+    [selBars, setSelBars] = useState<Bar[] | null>(null),
+    [next, setNext] = useState(0),
+    [query, setQuery] = useState("");
+  const cancel = useRef(false);
+  const cache = useRef<Map<string, Bar[]>>(new Map());
+
+  async function fetchBars(r: Row) {
+    if (cache.current.has(r.s)) {
+      setSelBars(cache.current.get(r.s)!);
+      return;
+    }
+    setSelBars(null);
+    try {
+      let bars: Bar[];
+      if (r.live) {
+        const kr = await fetch("/api/market?symbol=" + r.b);
+        if (!kr.ok) throw Error();
+        bars = parse(await kr.json());
+      } else
+        bars = demo(r.b, r.p, clamp((r.h / r.l - 1) * 20) + 0.4);
+      cache.current.set(r.s, bars);
+      if (cache.current.size > 30) {
+        const first = cache.current.keys().next().value;
+        if (first) cache.current.delete(first);
+      }
+      setSelBars(bars);
+    } catch {
+      setSelBars([]);
+    }
+  }
+  function selectRow(r: Row) {
+    setSel(r.s);
+    fetchBars(r);
+  }
 
   async function run(mode: "live" | "demo") {
     setBusy(true);
     setErr("");
     setProg({ done: 0, total: 0 });
+    cancel.current = false;
     try {
       let base: Row[];
       if (mode === "live") {
@@ -127,45 +246,53 @@ export default function Scan({
       }
       if (!base.length) throw Error("Binance не повернув пар. Спробуйте пізніше.");
       setLast(mode);
+      cache.current.clear();
       setRows(base);
-      const queue = [...base]
+      const ranked = [...base]
         .sort((a, b) => scores(b).total - scores(a).total)
-        .slice(0, deep)
         .map((r) => r.s);
+      const queue =
+        scope === "all" ? base.map((r) => r.s) : ranked.slice(0, +scope);
       setProg({ done: 0, total: queue.length });
-      for (const sym of queue) {
-        setRows((rs) =>
-          rs.map((x) => (x.s === sym ? { ...x, status: "wait" } : x)),
-        );
-        await new Promise((r) => setTimeout(r, 0));
-        try {
-          let bars;
-          if (mode === "live") {
-            const kr = await fetch("/api/market?symbol=" + sym.slice(0, -4));
-            if (!kr.ok) throw Error();
-            bars = parse(await kr.json());
-          } else {
-            const row = base.find((x) => x.s === sym)!;
-            bars = demo(row.b, row.p, clamp((row.h / row.l - 1) * 20) + 0.4);
+      let done = 0,
+        qi = 0;
+      const worker = async () => {
+        while (qi < queue.length && !cancel.current) {
+          const sym = queue[qi++];
+          setRows((rs) =>
+            rs.map((x) => (x.s === sym ? { ...x, status: "wait" } : x)),
+          );
+          try {
+            let bars: Bar[];
+            if (mode === "live") {
+              const kr = await fetch("/api/market?symbol=" + sym.slice(0, -4));
+              if (!kr.ok) throw Error();
+              bars = parse(await kr.json());
+            } else {
+              const row = base.find((x) => x.s === sym)!;
+              bars = demo(row.b, row.p, clamp((row.h / row.l - 1) * 20) + 0.4);
+            }
+            const l = lite(fit(bars, cfg), bars);
+            setRows((rs) =>
+              rs.map((x) =>
+                x.s === sym ? { ...x, status: "ok", res: l } : x,
+              ),
+            );
+          } catch {
+            setRows((rs) =>
+              rs.map((x) => (x.s === sym ? { ...x, status: "err" } : x)),
+            );
           }
-          const res = fit(bars, cfg);
-          const lite: Lite = {
-            conf: 100 * Math.max(res.p, 1 - res.p),
-            up: res.p >= 0.5,
-            acc: res.acc,
-            baseline: res.baseline,
-            net: res.net,
-            trades: res.trades,
-          };
-          setRows((rs) =>
-            rs.map((x) => (x.s === sym ? { ...x, status: "ok", res: lite } : x)),
-          );
-        } catch {
-          setRows((rs) =>
-            rs.map((x) => (x.s === sym ? { ...x, status: "err" } : x)),
-          );
+          done++;
+          setProg({ done, total: queue.length });
         }
-        setProg((p) => ({ done: p.done + 1, total: p.total }));
+      };
+      await Promise.all(Array.from({ length: 5 }, worker));
+      if (!cancel.current) {
+        const first = [...base]
+          .sort((a, b) => scores(b).total - scores(a).total)[0];
+        if (first) selectRow(first);
+        if (mode === "live") setNext(60);
       }
     } catch (e) {
       setErr((e as Error).message);
@@ -173,6 +300,38 @@ export default function Scan({
       setBusy(false);
     }
   }
+
+  async function refreshTickers() {
+    try {
+      const r = await fetch("/api/scan");
+      if (!r.ok) return;
+      const data = await r.json();
+      setRows((rs) =>
+        rs.map((x) => {
+          const t = (data.rows as Row[]).find((y) => y.s === x.s);
+          return t ? { ...x, p: t.p, c: t.c, q: t.q, h: t.h, l: t.l } : x;
+        }),
+      );
+      setSeen(data.total ?? seen);
+    } catch {
+      /* тихо: ціни просто залишаться старими */
+    }
+    setNext(60);
+  }
+
+  // зворотний відлік до оновлення цін (як на сканері ринку)
+  useEffect(() => {
+    if (!next || last !== "live") return;
+    const id = setTimeout(
+      () => {
+        if (next > 1) setNext(next - 1);
+        else refreshTickers();
+      },
+      1000,
+    );
+    return () => clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [next, last]);
 
   function exportCsv() {
     const header = [
@@ -185,10 +344,14 @@ export default function Scan({
       "confidence_pct",
       "test_acc_pct",
       "baseline_pct",
+      "edge_pp",
+      "signals",
+      "wins",
+      "losses",
       "net_after_costs_pct",
       "liquidity",
       "volatility",
-      "edge",
+      "edge_model",
       "score",
     ];
     const lines = sorted.map(({ r, sc }) =>
@@ -202,6 +365,10 @@ export default function Scan({
         r.res ? r.res.conf : "",
         r.res ? r.res.acc : "",
         r.res ? r.res.baseline : "",
+        r.res ? r.res.acc - r.res.baseline : "",
+        r.res ? r.res.trades : "",
+        r.res ? r.res.wins : "",
+        r.res ? r.res.trades - r.res.wins : "",
         r.res ? r.res.net : "",
         sc.liq,
         sc.vols,
@@ -221,268 +388,472 @@ export default function Scan({
   }
 
   const sorted = rows
-    .filter((r) => filter !== "model" || r.res)
+    .filter((r) => r.b.includes(query.trim().toUpperCase()))
     .map((r) => ({ r, sc: scores(r) }))
     .sort((a, b) => b.sc.total - a.sc.total);
-  const withModel = sorted.filter((x) => x.r.res);
-  const picks = (withModel.length >= 3 ? withModel : sorted).slice(0, 3);
+  const selR = rows.find((x) => x.s === sel);
+  const res = selR?.res;
+  const analysed = rows.filter((r) => r.res);
+  const totTrades = analysed.reduce((a, r) => a + r.res!.trades, 0);
+  const totWins = analysed.reduce((a, r) => a + r.res!.wins, 0);
+  const totForecasts = analysed.reduce((a, r) => a + r.res!.n, 0) || 1;
+  const wAcc =
+    analysed.reduce((a, r) => a + r.res!.acc * r.res!.n, 0) / totForecasts;
+  const wBase =
+    analysed.reduce((a, r) => a + r.res!.baseline * r.res!.n, 0) / totForecasts;
+  const profitCoins = analysed.filter((r) => r.res!.net > 0).length;
+  const avgNet = analysed.length
+    ? analysed.reduce((a, r) => a + r.res!.net, 0) / analysed.length
+    : 0;
+  const edge = wAcc - wBase;
+  const verdict =
+    edge >= 5
+      ? {
+          t: "Добра перевага: модель суттєво краща за базовий рівень на цих парах.",
+          cls: "good",
+        }
+      : edge >= 2
+        ? {
+            t: "Слабка перевага над базовим рівнем — щось модель вгадує, але ненадійно.",
+            cls: "mid",
+          }
+        : edge >= 0
+          ? {
+              t: "Перевага мінімальна — модель майже не краща за випадковість.",
+              cls: "mid",
+            }
+          : {
+              t: "Модель гірша за базовий рівень — цим сигналам не варто довіряти.",
+              cls: "bad",
+            };
+  const top50 = analysed
+    .filter((r) => r.res!.trades >= 3)
+    .map((r) => ({ r, e: r.res!.acc - r.res!.baseline }))
+    .sort((a, b) => b.e - a.e || b.r.res!.net - a.r.res!.net)
+    .slice(0, 50);
+
+  // параметри плану для обраної пари
+  const entry = selR?.p ?? 0,
+    sigActive = res ? res.conf >= cfg.threshold : false,
+    stop = res
+      ? res.up
+        ? entry - cfg.stop * res.atr
+        : entry + cfg.stop * res.atr
+      : 0,
+    target = res
+      ? res.up
+        ? entry + cfg.tp * res.atr
+        : entry - cfg.tp * res.atr
+      : 0,
+    growth = res ? (res.up ? res.conf : 100 - res.conf) : 0;
 
   return (
     <section className="card prose scan">
-      <div className="row">
+      <div className="row scanhead">
         <h2>
           <ScanSearch />
-          Сканер можливостей Binance
+          Сканер ринку
+          <span className="spot">Binance Spot</span>
         </h2>
-        <label className="window">
-          <select
-            value={deep}
-            onChange={(e) => setDeep(+e.target.value)}
-            aria-label="Глибина аналізу"
+        <div className="scanbar">
+          {next > 0 && last === "live" && (
+            <span className="mini">
+              <Clock3 /> Оновлення через {next} с
+            </span>
+          )}
+          <button
+            className="outline"
+            disabled={busy || last !== "live" || !rows.length}
+            onClick={refreshTickers}
+            title="Оновити ціни"
+          >
+            <RefreshCw />
+            Оновити
+          </button>
+          <button className="cta" disabled={busy} onClick={() => run("live")}>
+            {busy ? <RefreshCw className="spin" /> : <ScanSearch />}
+            {busy ? "Сканування…" : "Сканувати Binance"}
+          </button>
+          <button
+            className="outline"
             disabled={busy}
+            onClick={() => run("demo")}
+            title="Синтетичні дані, щоб побачити як працює сканер"
           >
-            {[5, 10, 15, 25, 50].map((v) => (
-              <option key={v} value={v}>
-                Модель на топ-{v}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
-      <p>
-        Сканер переглядає <b>усі спот-пари USDT на Binance</b>, оцінює
-        ліквідність, волатильність і проганяє нейромережу ScalpIQ на
-        найперспективніших парах. Відповідь на питання «де зараз найбільший
-        шанс заробити» — це статистична оцінка можливостей, а не гарантія.
-      </p>
-      <div className="scanbar">
-        <button className="cta" disabled={busy} onClick={() => run("live")}>
-          {busy ? <RefreshCw className="spin" /> : <ScanSearch />}
-          {busy ? "Сканування…" : "Сканувати Binance"}
-        </button>
-        <button
-          className="outline"
-          disabled={busy}
-          onClick={() => run("demo")}
-          title="Синтетичні дані, щоб побачити як працює сканер"
-        >
-          <Sparkles />
-          Демо-скан
-        </button>
-        <label className="window">
-          <select
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-            aria-label="Фільтр пар"
+            <Sparkles />
+            Демо-скан
+          </button>
+          <label className="window">
+            <select
+              value={scope}
+              onChange={(e) => setScope(e.target.value)}
+              aria-label="Глибина аналізу"
+              disabled={busy}
+            >
+              {SCOPES.map(([v, label]) => (
+                <option key={v} value={v}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            className="outline"
+            disabled={!sorted.length}
+            onClick={exportCsv}
+            title="Зберегти таблицю сканера у CSV"
           >
-            <option value="all">Усі пари</option>
-            <option value="model">Тільки з прогнозом</option>
-          </select>
-        </label>
-        <button
-          className="outline"
-          disabled={!sorted.length}
-          onClick={exportCsv}
-          title="Зберегти таблицю сканера у CSV"
-        >
-          <Download />
-          Скачати CSV
-        </button>
-        {seen > 0 && (
-          <span className="mini">
-            Проскановано пар з обсягом &gt; 100k $: {seen} · показано{" "}
-            {sorted.length}
-            {last === "demo" ? " · демо-дані" : ""}
-          </span>
-        )}
+            <Download />
+            CSV
+          </button>
+          {busy && (
+            <button className="outline" onClick={() => (cancel.current = true)}>
+              <X />
+              Скасувати
+            </button>
+          )}
+        </div>
       </div>
       {busy && prog.total > 0 && (
         <>
           <div className="progress">
-            <i style={{ width: `${(100 * prog.done) / prog.total}%` }} />
+            <i
+              style={{ width: `${(100 * prog.done) / prog.total}%` }}
+            />
           </div>
           <p className="mini">
-            Нейромережа аналізує пари: {prog.done}/{prog.total}. Кожна пара
-            отримує прогноз, точність на тесті та результат після витрат.
+            Нейромережа аналізує пари: {prog.done}/{prog.total}
+            {scope === "all" ? " (усі монети)" : ""} · кожна пара отримує
+            прогноз, історію сигналів і результат після витрат.
           </p>
         </>
       )}
       {err && <div className="red">{err}</div>}
-      {picks.length > 0 && (
-        <div className="picks">
-          {picks.map(({ r, sc }, i) => (
-            <div className="pick" key={r.s}>
-              <div className="row">
-                <b>
-                  {i === 0 && <Trophy />} {r.b}/USDT
-                </b>
-                <span className={"pill " + (sc.total >= 65 ? "up" : "wait")}>
-                  {num(sc.total, 0)}/100
-                </span>
-              </div>
-              <p>
-                {r.res ? (
-                  <>
-                    Прогноз:{" "}
-                    <b className={r.res.up ? "green" : "red"}>
-                      {r.res.up ? "зростання" : "зниження"}
-                    </b>{" "}
-                    · впевненість {num(r.res.conf, 1)}% · тест{" "}
-                    {num(r.res.acc, 1)}% (базова {num(r.res.baseline, 1)}%) ·
-                    після витрат {sign(r.res.net)}
-                  </>
-                ) : (
-                  <>
-                    Ліквідність {num(sc.liq, 2)} · волатильність{" "}
-                    {num(sc.vols, 2)} · модель ще не аналізувала пару.
-                  </>
-                )}
-              </p>
+
+      <div className="scanmain">
+        <aside className="pairs">
+          <div className="row">
+            <h2>
+              Торгові пари <span className="count">{rows.length || seen}</span>
+            </h2>
+            <span className="mini">USDT</span>
+          </div>
+          <input
+            className="pairsearch"
+            placeholder="Пошук монети…"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          <div className="pairhead">
+            <span>Пара</span>
+            <span>Ціна</span>
+            <span>24 год</span>
+            <span>Бал</span>
+          </div>
+          <div className="pairlist scroll">
+            {sorted.map(({ r, sc }) => (
               <button
-                className="outline"
-                onClick={() => onPick(r.b, r.live, r.p)}
+                key={r.s}
+                className={"pairrow " + (sel === r.s ? "on" : "")}
+                onClick={() => selectRow(r)}
+                title={`Ліквідність ${num(sc.liq, 2)} · Волатильність ${num(sc.vols, 2)} · Edge моделі ${num(sc.edge, 2)} · Обсяг ${usd(r.q)} $`}
               >
-                <ArrowUpRight />
-                Відкрити в Огляді
+                <span className={"coin " + r.b}>{r.b[0]}</span>
+                <span className="pairname">
+                  <b>{r.b}</b>
+                  <small>/USDT</small>
+                </span>
+                <span className="pairprice">{price(r.p)}</span>
+                <span className={r.c >= 0 ? "pos" : "neg"}>
+                  {sign(r.c)}
+                </span>
+                <span className="score">
+                  <span className="sbar">
+                    <i
+                      style={{
+                        width: `${sc.total}%`,
+                        background:
+                          sc.total >= 65
+                            ? "var(--green)"
+                            : sc.total >= 45
+                              ? "#e8c34a"
+                              : "var(--red)",
+                      }}
+                    />
+                  </span>
+                  <b>{num(sc.total, 0)}</b>
+                </span>
               </button>
+            ))}
+            {!rows.length && (
+              <p className="mini">
+                Натисніть «Сканувати Binance» або «Демо-скан», щоб побачити
+                пари.
+              </p>
+            )}
+          </div>
+          <button className="minilink" onClick={onGuide}>
+            <Info /> Як розраховується бал?
+          </button>
+        </aside>
+
+        <div className="detail">
+          {selR ? (
+            <>
+              <div className="detailhead">
+                <span className={"coin " + selR.b}>{selR.b[0]}</span>
+                <b>
+                  {selR.b}/USDT
+                </b>
+                <span className="detailprice">{price(selR.p)}</span>
+                <span className={selR.c >= 0 ? "pos" : "neg"}>
+                  {sign(selR.c)} · 24 год
+                </span>
+                <button
+                  className="outline"
+                  title="Відкрити пару в Огляді"
+                  onClick={() => onPick(selR.b, selR.live, selR.p)}
+                >
+                  <ArrowUpRight />
+                  В Огляд
+                </button>
+              </div>
+              {selBars && selBars.length > 0 ? (
+                <Chart bars={selBars} />
+              ) : (
+                <div className="chartstub">
+                  {selBars === null
+                    ? "Завантаження графіка…"
+                    : "Немає даних для графіка цієї пари."}
+                </div>
+              )}
+              <div className="signalcard">
+                <div className="row">
+                  <h2>
+                    <BrainCircuit />
+                    ШІ-сигнал
+                  </h2>
+                  <span
+                    className={
+                      "pill " +
+                      (res
+                        ? sigActive
+                          ? res.up
+                            ? "up"
+                            : "down"
+                          : "wait"
+                        : "wait")
+                    }
+                  >
+                    {!res
+                      ? "аналіз…"
+                      : sigActive
+                        ? res.up
+                          ? "ВХІД LONG"
+                          : "ВХІД SHORT"
+                        : "Чекати"}
+                  </span>
+                </div>
+                <div className="sigrow">
+                  <div className="sigcell">
+                    <LogIn /> Вхід
+                    <b>{res ? price(entry) : "—"}</b>
+                  </div>
+                  <div className="sigcell">
+                    <Target /> Ціль
+                    <b className="green">{res ? price(target) : "—"}</b>
+                  </div>
+                  <div className="sigcell">
+                    <ShieldAlert /> Стоп-лосс
+                    <b className="red">{res ? price(stop) : "—"}</b>
+                  </div>
+                  <div className="sigcell">
+                    <Clock3 /> Час виходу
+                    <b>
+                      {res
+                        ? time(res.end + 60000 + cfg.horizon * 60000) + " UTC"
+                        : "—"}
+                    </b>
+                  </div>
+                </div>
+                <p className="mini">
+                  ScalpIQ · оцінка зростання {num(growth, 1)}% за{" "}
+                  {cfg.horizon} хв. Поріг входу — {cfg.threshold}%.{" "}
+                  {res
+                    ? sigActive
+                      ? "Рівень умов досягнуто, вхід підтверджено. Ставте стоп і ціль за рівнями."
+                      : "Рівень умов не досягнуто, вхід не підтверджено."
+                    : "Натисніть «Сканувати», щоб модель оцінила пару."}{" "}
+                  {res &&
+                    `Бектест пари: ${res.trades} сигналів, вгадано ${res.wins}, після витрат ${sign(res.net)}.`}
+                </p>
+              </div>
+            </>
+          ) : (
+            <div className="chartstub">
+              Оберіть пару зліва — тут з’являться графік і ШІ-сигнал.
+            </div>
+          )}
+        </div>
+      </div>
+
+      <Fold
+        title="Топ-50 монет, які модель вгадує"
+        hint={
+          analysed.length
+            ? `перевага над базовим рівнем, пар із сигналами: ${top50.length}`
+            : "запустіть скан"
+        }
+      >
+        <div className="scroll">
+          <table>
+            <thead>
+              <tr>
+                {[
+                  "#",
+                  "Пара",
+                  "Точність",
+                  "Базова",
+                  "Перевага",
+                  "Сигналів",
+                  "Вгадала / Промах",
+                  "Після витрат",
+                  "Зараз",
+                ].map((t) => (
+                  <th key={t}>{t}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {top50.map(({ r, e }, i) => (
+                <tr key={r.s} onClick={() => selectRow(r)}>
+                  <td>{i + 1}</td>
+                  <td>
+                    <b>{r.b}</b>
+                    <span className="mini">/USDT</span>
+                  </td>
+                  <td>{num(r.res!.acc, 1)}%</td>
+                  <td>{num(r.res!.baseline, 1)}%</td>
+                  <td>
+                    <span className={e >= 0 ? "pos" : "neg"}>
+                      {e >= 0 ? "+" : ""}
+                      {num(e, 1)} п.п.
+                    </span>
+                  </td>
+                  <td>{r.res!.trades}</td>
+                  <td>
+                    {r.res!.wins} / {r.res!.trades - r.res!.wins}
+                  </td>
+                  <td>
+                    <span className={r.res!.net >= 0 ? "pos" : "neg"}>
+                      {sign(r.res!.net)}
+                    </span>
+                  </td>
+                  <td>
+                    <span className={"pill " + (r.res!.up ? "up" : "down")}>
+                      {r.res!.up ? <TrendingUp /> : <TrendingDown />}
+                      {r.res!.up ? "Ріст" : "Падіння"}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="mini">
+          Рейтинг за перевагою точності над базовим рівнем («вгадує» = частка
+          правильних напрямків вища за наївну). Парі з менш ніж 3 сигналами до
+          рейтингу не потрапляють. Після витрат — симуляція з комісіями, стопом
+          і тейком.
+        </p>
+      </Fold>
+
+      <Fold
+        title={`Історія прогнозів${selR ? " · " + selR.b + "/USDT" : ""}`}
+        hint={res ? `${res.hist.length} останніх` : "оберіть пару"}
+      >
+        {res ? (
+          <div className="scroll">
+            <table>
+              <thead>
+                <tr>
+                  {[
+                    "Час (UTC)",
+                    "Прогноз",
+                    "Оцінка ШІ",
+                    "Результат",
+                    "Після витрат",
+                  ].map((t) => (
+                    <th key={t}>{t}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {res.hist.map((v) => (
+                  <tr key={v.t}>
+                    <td>{time(v.t)}</td>
+                    <td>
+                      <span className={v.up ? "green" : "red"}>
+                        {v.up ? "Зростання" : "Зниження"}
+                      </span>
+                    </td>
+                    <td>{num(v.conf, 1)}%</td>
+                    <td>
+                      <span className={v.hit ? "pos" : "neg"}>
+                        {v.hit ? "Вірно" : "Хибно"}
+                      </span>
+                    </td>
+                    <td>{v.active ? sign(v.net * 100) : "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p className="mini">Оберіть пару та запустіть аналіз моделлю.</p>
+        )}
+      </Fold>
+
+      <Fold
+        title="Підсумок: усі сигнали, заробіток і збитки"
+        hint={analysed.length ? `проаналізовано пар: ${analysed.length}` : ""}
+      >
+        <div className="stats">
+          {[
+            ["Проаналізовано пар", analysed.length],
+            ["Усього сигналів", totTrades],
+            ["Вгадано", totWins],
+            ["Промахнуто", totTrades - totWins],
+            [
+              "Частка вдалих",
+              totTrades ? num((totWins / totTrades) * 100, 1) + "%" : "—",
+            ],
+            ["Точність усереднена", num(wAcc, 1) + "%"],
+            ["Базовий рівень", num(wBase, 1) + "%"],
+            ["Перевага", num(edge, 1) + " п.п."],
+            ["Сер. результат після витрат", sign(avgNet)],
+            [
+              "Пар із прибутком",
+              analysed.length ? `${profitCoins} з ${analysed.length}` : "—",
+            ],
+          ].map(([s, v]) => (
+            <div key={s}>
+              {s}
+              <strong>{v}</strong>
             </div>
           ))}
         </div>
-      )}
-      <div className="scroll">
-        <table>
-          <thead>
-            <tr>
-              {[
-                "Пара",
-                "Ціна",
-                "Зміна 24г",
-                "Обсяг 24г",
-                "Діапазон",
-                "Прогноз ШІ",
-                "Впевненість",
-                "Точність тесту",
-                "Після витрат",
-                "Оцінка",
-                "",
-              ].map((t) => (
-                <th key={t}>{t}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {sorted.slice(0, 60).map(({ r, sc }) => (
-              <tr key={r.s}>
-                <td>
-                  <b>{r.b}</b>
-                  <span className="mini">/USDT</span>
-                </td>
-                <td>{price(r.p)}</td>
-                <td>
-                  <span className={r.c >= 0 ? "pos" : "neg"}>
-                    {r.c >= 0 ? <TrendingUp /> : <TrendingDown />}
-                    {sign(r.c)}
-                  </span>
-                </td>
-                <td>{usd(r.q)} $</td>
-                <td>{num(sc.rng, 1)}%</td>
-                <td>
-                  {r.res ? (
-                    <span className={"pill " + (r.res.up ? "up" : "down")}>
-                      {r.res.up ? <TrendingUp /> : <TrendingDown />}
-                      {r.res.up ? "Ріст" : "Падіння"}
-                    </span>
-                  ) : r.status === "wait" ? (
-                    <span className="pill wait">
-                      <RefreshCw className="spin" />
-                      аналіз…
-                    </span>
-                  ) : r.status === "err" ? (
-                    <span className="pill wait" title="Мало даних або помилка">
-                      н/д
-                    </span>
-                  ) : (
-                    <span className="pill wait">—</span>
-                  )}
-                </td>
-                <td>{r.res ? num(r.res.conf, 1) + "%" : "—"}</td>
-                <td>
-                  {r.res ? (
-                    <>
-                      {num(r.res.acc, 1)}%
-                      <div className="mini">базова {num(r.res.baseline, 1)}%</div>
-                    </>
-                  ) : (
-                    "—"
-                  )}
-                </td>
-                <td>
-                  {r.res ? (
-                    <span className={r.res.net >= 0 ? "pos" : "neg"}>
-                      {sign(r.res.net)}
-                    </span>
-                  ) : (
-                    "—"
-                  )}
-                </td>
-                <td>
-                  <span
-                    className="score"
-                    title={`Ліквідність ${num(sc.liq, 2)} · Волатильність ${num(sc.vols, 2)} · Edge моделі ${num(sc.edge, 2)}`}
-                  >
-                    <span className="sbar">
-                      <i
-                        style={{
-                          width: `${sc.total}%`,
-                          background:
-                            sc.total >= 65
-                              ? "var(--green)"
-                              : sc.total >= 45
-                                ? "#e8c34a"
-                                : "var(--red)",
-                        }}
-                      />
-                    </span>
-                    <b>{num(sc.total, 0)}</b>
-                  </span>
-                </td>
-                <td>
-                  <button
-                    className="outline"
-                    title="Відкрити пару в Огляді"
-                    onClick={() => onPick(r.b, r.live, r.p)}
-                  >
-                    <ArrowUpRight />
-                  </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      {!rows.length && !busy && (
-        <p>
-          Натисніть «Сканувати Binance», щоб переглянути всі пари, або
-          «Демо-скан», щоб побачити як це працює на синтетичних даних.
+        <div className={"verdict " + verdict.cls}>
+          <b>Чи добре передбачує:</b> {verdict.t}
+        </div>
+        <p className="mini">
+          «Вгадано/Промахнуто» — активні сигнали (впевненість ≥ {cfg.threshold}
+          %) з бектесту кожної пари: прибуткова угода після комісій{" "}
+          {num((cfg.fee + cfg.slip) * 2, 3)}% із стопом {cfg.stop}×ATR і тейком{" "}
+          {cfg.tp}×ATR. Це оцінка історичної якості сигналів, а не гарантія
+          майбутнього прибутку.
         </p>
-      )}
-      <h3>
-        <Info />
-        Як читати оцінку
-      </h3>
-      <p>
-        <b>Оцінка</b> = 30% ліквідність (обсяг торгів, щоб угоди не ковзали) +
-        30% волатильність (діапазон 24г; для скальпінгу корисні пари з рухом
-        1–6%, а не штиль і не хаос) + 40% edge моделі (перевага точності над
-        базовим рівнем і результат симуляції після комісій).{" "}
-        <b>Точність тесту</b> — на останніх 25% свічок, <b>після витрат</b> —
-        симуляція з комісією {cfg.fee}% і спредом {cfg.slip}% за сторону.
-      </p>
-      <p className="mini">
-        <AlertTriangle /> Сканер не є фінансовою порадою. Минулі результати не
-        гарантують майбутніх. Перед реальними угодами перевірте ідею на новому
-        періоді та в паперовому режимі.
-      </p>
+      </Fold>
     </section>
   );
 }
