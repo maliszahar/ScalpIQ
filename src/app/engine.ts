@@ -35,29 +35,80 @@ export function demo(coin: string, price?: number, vol = 1): Bar[] {
     };
   });
 }
+const MAX_BARS = 2000000;
+function validBar(row: number[], prev: number) {
+  const [time, o, h, l, c, v] = row;
+  const t = time < 1e12 ? time * 1000 : time;
+  return !(
+    ![t, o, h, l, c, v].every(Number.isFinite) ||
+    t < 1e12 ||
+    t > Date.now() - 60000 ||
+    t % 60000 ||
+    Math.min(o, h, l, c) <= 0 ||
+    v < 0 ||
+    h < Math.max(o, c) ||
+    l > Math.min(o, c) ||
+    (prev && t - prev !== 60000)
+  );
+}
 export function parse(rows: number[][]) {
-  if (rows.length < 500 || rows.length > 50000)
-    throw Error("Потрібно від 500 до 50 000 хвилинних свічок.");
+  if (rows.length < 500 || rows.length > MAX_BARS)
+    throw Error("Потрібно від 500 до 2 000 000 хвилинних свічок.");
   let prev = 0;
-  return rows.map(([time, o, h, l, c, v], i) => {
-    const t = time < 1e12 ? time * 1000 : time;
-    if (
-      ![t, o, h, l, c, v].every(Number.isFinite) ||
-      t < 1e12 ||
-      t > Date.now() - 60000 ||
-      t % 60000 ||
-      Math.min(o, h, l, c) <= 0 ||
-      v < 0 ||
-      h < Math.max(o, c) ||
-      l > Math.min(o, c) ||
-      (i && t - prev !== 60000)
-    )
+  return rows.map((row, i) => {
+    if (!validBar(row, prev))
       throw Error(
         `Помилка у свічці ${i + 1}. Перевірте OHLCV, порядок та інтервал 1 хв без пропусків.`,
       );
-    prev = t;
+    prev = row[0] < 1e12 ? row[0] * 1000 : row[0];
+    const [t, o, h, l, c, v] = [
+      prev,
+      row[1],
+      row[2],
+      row[3],
+      row[4],
+      row[5],
+    ];
     return { t, o, h, l, c, v };
   });
+}
+// Довга історія: дозволяє пропуски в часі, повертає найдовшу
+// безперервну ділянку (модель працює з рівними інтервалами 1 хв).
+export function parseLong(rows: number[][]) {
+  if (rows.length < 500)
+    throw Error("Потрібно щонайменше 500 хвилинних свічок.");
+  const all: Bar[] = [];
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    if (!validBar(row, 0))
+      throw Error(`Помилка у свічці ${i + 1}. Перевірте OHLCV-дані.`);
+    all.push({
+      t: row[0] < 1e12 ? row[0] * 1000 : row[0],
+      o: row[1],
+      h: row[2],
+      l: row[3],
+      c: row[4],
+      v: row[5],
+    });
+  }
+  let segStart = 0,
+    bestStart = 0,
+    bestLen = 0;
+  for (let i = 1; i <= all.length; i++) {
+    if (i === all.length || all[i].t - all[i - 1].t !== 60000) {
+      const len = i - segStart;
+      if (len > bestLen) {
+        bestLen = len;
+        bestStart = segStart;
+      }
+      segStart = i;
+    }
+  }
+  if (bestLen < 500)
+    throw Error(
+      `Найдовша безперервна ділянка — ${bestLen} свічок, потрібно щонайменше 500.`,
+    );
+  return { bars: all.slice(bestStart, bestStart + bestLen), total: all.length };
 }
 export function group(b: Bar[], n: number) {
   const arr: Bar[] = [];
@@ -83,8 +134,12 @@ export type Config = {
   slip: number;
   threshold: number;
   epochs: number;
+  stop: number;
+  tp: number;
 };
 const WARM = 30;
+const F = 21;
+const H = 10;
 const sig = (o: number) => 1 / (1 + Math.exp(-Math.max(-30, Math.min(30, o))));
 export function fit(b: Bar[], cfg: Config) {
   const n = b.length,
@@ -92,9 +147,16 @@ export function fit(b: Bar[], cfg: Config) {
     split = Math.floor(n * 0.75),
     fast = ema(b, 9),
     slow = ema(b, 21);
+  // ознаки зберігаємо колонками Float32 — вміщує мільйони свічок
+  const cols: Float32Array[] = Array.from(
+    { length: F },
+    () => new Float32Array(n),
+  );
+  const atrs = new Float32Array(n);
+  const f = new Array(F).fill(0);
   let rsi = 50;
-  const X: number[][] = b.map(({ o, h, l, c, v, t }, i) => {
-    if (i < WARM) return [];
+  for (let i = WARM; i < n; i++) {
+    const { o, h, l, c, v, t } = b[i];
     let total = 0,
       up = 0,
       vol = 0,
@@ -129,51 +191,48 @@ export function fit(b: Bar[], cfg: Config) {
       lo = Math.min(lo, b[j].l);
     }
     rsi = total ? (100 * up) / total : 50;
+    atrs[i] = atr / 14;
     const range = h - l || 1;
     const hour = new Date(t).getUTCHours() + new Date(t).getUTCMinutes() / 60;
-    return [
-      1,
-      ...[1, 2, 3, 5, 8, 13, 21].map((j) => c / b[i - j].c - 1),
-      fast[i] / slow[i] - 1,
-      (fast[i] - fast[i - 3]) / c,
-      rsi / 100,
-      short ? shortUp / short : 0.5,
-      (c - o) / range,
-      (h - Math.max(o, c)) / range,
-      (Math.min(o, c) - l) / range,
-      (v * 20) / (vol || 1) - 1,
-      Math.sqrt(sq / 10),
-      atr / 14 / c,
-      hi > lo ? (c - lo) / (hi - lo) : 0.5,
-      Math.sin((2 * Math.PI * hour) / 24),
-      Math.cos((2 * Math.PI * hour) / 24),
-    ];
-  });
+    f[0] = 1;
+    const lags = [1, 2, 3, 5, 8, 13, 21];
+    for (let j = 0; j < 7; j++) f[1 + j] = c / b[i - lags[j]].c - 1;
+    f[8] = fast[i] / slow[i] - 1;
+    f[9] = (fast[i] - fast[i - 3]) / c;
+    f[10] = rsi / 100;
+    f[11] = short ? shortUp / short : 0.5;
+    f[12] = (c - o) / range;
+    f[13] = (h - Math.max(o, c)) / range;
+    f[14] = (Math.min(o, c) - l) / range;
+    f[15] = (v * 20) / (vol || 1) - 1;
+    f[16] = Math.sqrt(sq / 10);
+    f[17] = atrs[i] / c;
+    f[18] = hi > lo ? (c - lo) / (hi - lo) : 0.5;
+    f[19] = Math.sin((2 * Math.PI * hour) / 24);
+    f[20] = Math.cos((2 * Math.PI * hour) / 24);
+    for (let j = 0; j < F; j++) cols[j][i] = f[j];
+  }
   const end = split - k;
-  for (let j = 1; j < X[WARM].length; j++) {
+  for (let j = 1; j < F; j++) {
+    const col = cols[j];
     let sum = 0,
       sq = 0;
     for (let i = WARM; i < end; i++) {
-      sum += X[i][j];
-      sq += X[i][j] ** 2;
+      sum += col[i];
+      sq += col[i] * col[i];
     }
     const avg = sum / (end - WARM),
       sd = Math.sqrt(Math.max(1e-14, sq / (end - WARM) - avg ** 2));
     for (let i = WARM; i < n; i++)
-      X[i][j] = Math.min(5, Math.max(-5, (X[i][j] - avg) / sd));
+      col[i] = Math.min(5, Math.max(-5, (col[i] - avg) / sd));
   }
-  const y: number[] = [];
-  for (let i = WARM; i < end; i++) y[i] = b[i + k].c / b[i + 1].o - 1 > 0 ? 1 : 0;
-  let idx = [];
-  for (let i = WARM; i < end; i++) idx.push(i);
-  if (idx.length > 30000) {
-    const step = Math.ceil(idx.length / 30000);
-    idx = idx.filter((_, j) => j % step === 0);
-  }
+  // навчальна вибірка: не більше 30 000 рівномірних індексів
+  const count = end - WARM,
+    step = count > 30000 ? Math.ceil(count / 30000) : 1,
+    m = Math.floor((count + step - 1) / step),
+    idx = new Int32Array(m);
+  for (let j = 0; j < m; j++) idx[j] = WARM + j * step;
   // маленька нейромережа: 1 прихований шар (tanh) + сигмоїдний вихід
-  const F = X[WARM].length,
-    H = 10,
-    m = idx.length;
   let s = 20261220;
   const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
   const W1: number[][] = Array.from({ length: F }, () =>
@@ -186,17 +245,20 @@ export function fit(b: Bar[], cfg: Config) {
     vb1 = Array(H).fill(0),
     vW2 = Array(H).fill(0);
   let vb2 = 0;
-  const hidden = (x: number[]) => {
-    const h = new Array(H);
+  const hAct = new Array(H),
+    gW1: number[][] = Array.from({ length: F }, () => Array(H).fill(0)),
+    gb1 = Array(H).fill(0),
+    gW2 = Array(H).fill(0);
+  const hidden = (i: number) => {
     for (let j = 0; j < H; j++) {
       let sum = b1[j];
-      for (let f = 0; f < F; f++) sum += x[f] * W1[f][j];
-      h[j] = Math.tanh(sum);
+      for (let f = 0; f < F; f++) sum += cols[f][i] * W1[f][j];
+      hAct[j] = Math.tanh(sum);
     }
-    return h;
+    return hAct;
   };
   const prob = (i: number) => {
-    const h = hidden(X[i]);
+    const h = hidden(i);
     let o = b2;
     for (let j = 0; j < H; j++) o += W2[j] * h[j];
     return sig(o);
@@ -205,21 +267,21 @@ export function fit(b: Bar[], cfg: Config) {
     momentum = 0.9,
     l2 = 2e-4;
   for (let e = 0; e < cfg.epochs; e++) {
-    const gW1: number[][] = Array.from({ length: F }, () => Array(H).fill(0)),
-      gb1 = Array(H).fill(0),
-      gW2 = Array(H).fill(0);
+    for (let f = 0; f < F; f++) gW1[f].fill(0);
+    gb1.fill(0);
+    gW2.fill(0);
     let gb2 = 0;
-    for (const i of idx) {
-      const x = X[i],
-        h = hidden(x);
+    for (let q = 0; q < m; q++) {
+      const i = idx[q],
+        h = hidden(i);
       let o = b2;
       for (let j = 0; j < H; j++) o += W2[j] * h[j];
-      const err = sig(o) - y[i];
+      const err = sig(o) - (b[i + k].c / b[i + 1].o - 1 > 0 ? 1 : 0);
       for (let j = 0; j < H; j++) {
         gW2[j] += err * h[j];
         const dh = err * W2[j] * (1 - h[j] * h[j]);
         gb1[j] += dh;
-        for (let f = 0; f < F; f++) gW1[f][j] += dh * x[f];
+        for (let f = 0; f < F; f++) gW1[f][j] += dh * cols[f][i];
       }
       gb2 += err;
     }
@@ -237,10 +299,13 @@ export function fit(b: Bar[], cfg: Config) {
     vb2 = momentum * vb2 + lr * (gb2 / m);
     b2 -= vb2;
   }
-  const move = (i: number) => b[i + k].c / b[i + 1].o - 1;
+  // бектест: вихід за стопом, тейком або часом — що спрацює раніше
   let hits = 0,
     trades = 0,
     wins = 0,
+    stops = 0,
+    tps = 0,
+    timed = 0,
     equity = 1,
     peak = 1,
     dd = 0,
@@ -249,24 +314,52 @@ export function fit(b: Bar[], cfg: Config) {
   for (let i = split; i + k < n; i += k) {
     const p = prob(i),
       up = p >= 0.5,
-      d = move(i),
+      d = b[i + k].c / b[i + 1].o - 1,
       confidence = 100 * Math.max(p, 1 - p),
       hit = up === d > 0;
     if (hit) hits++;
     if (d > 0) ups++;
     const active = confidence >= cfg.threshold;
-    const net = (up ? d : -d) - (2 * (cfg.fee + cfg.slip)) / 100;
+    const entry = b[i + 1].o,
+      a = atrs[i],
+      stop = up ? entry - cfg.stop * a : entry + cfg.stop * a,
+      tp = up ? entry + cfg.tp * a : entry - cfg.tp * a;
+    let exit = b[i + k].c,
+      kind: "stop" | "tp" | "time" = "time";
+    for (let j = i + 1; j <= i + k; j++) {
+      const bar = b[j];
+      if (up ? bar.l <= stop : bar.h >= stop) {
+        exit = stop;
+        kind = "stop";
+        break;
+      }
+      if (up ? bar.h >= tp : bar.l <= tp) {
+        exit = tp;
+        kind = "tp";
+        break;
+      }
+    }
+    const net =
+      (up ? exit / entry - 1 : 1 - exit / entry) -
+      (2 * (cfg.fee + cfg.slip)) / 100;
     if (active) {
       trades++;
       if (net > 0) wins++;
+      if (kind === "stop") stops++;
+      else if (kind === "tp") tps++;
+      else timed++;
       equity *= 1 + net;
       peak = Math.max(peak, equity);
       dd = Math.max(dd, 1 - equity / peak);
     }
     log.push({
       t: b[i + 1].t,
-      price: b[i + 1].o,
+      price: entry,
       close: b[i + k].c,
+      exit,
+      kind,
+      stop,
+      tp,
       up,
       confidence,
       hit,
@@ -278,12 +371,16 @@ export function fit(b: Bar[], cfg: Config) {
     log: log.reverse(),
     trades,
     wins,
+    stops,
+    tps,
+    timed,
     net: (equity - 1) * 100,
     dd: dd * 100,
     acc: (hits / log.length) * 100,
     baseline: (100 * Math.max(ups, log.length - ups)) / log.length,
     p: prob(n - 1),
     rsi,
+    atr: atrs[n - 1],
     fast: fast[n - 1],
     slow: slow[n - 1],
     split,

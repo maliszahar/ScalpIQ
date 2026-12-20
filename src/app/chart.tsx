@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useMemo } from "react";
 import { Bar, ema, group } from "./engine";
 import {
   ChartCandlestick,
@@ -34,14 +34,16 @@ export function Chart({ bars }: { bars: Bar[] }) {
       window.removeEventListener("keydown", escape);
     };
   }, []);
+  const all = useMemo(() => group(bars, step), [bars, step]),
+    fastAll = useMemo(() => ema(all, 9), [all]),
+    slowAll = useMemo(() => ema(all, 21), [all]);
   const [W, H] = size,
     w = Math.max(200, W - 75),
     h = Math.max(120, H - 28),
-    all = group(bars, step),
     n = Math.min(all.length, Math.round(w / 10)),
     a = all.slice(-n),
-    fast = ema(all, 9).slice(-n),
-    slow = ema(all, 21).slice(-n),
+    fast = fastAll.slice(-n),
+    slow = slowAll.slice(-n),
     dx = w / n,
     x = (i: number) => (i + 0.5) * dx,
     high = Math.max(...a.map((b) => b.h), ...slow, ...fast),

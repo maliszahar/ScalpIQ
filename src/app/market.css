@@ -1087,6 +1087,78 @@ td .outline {
 .scan h3 svg {
   width: 17px;
 }
+/* торговий план */
+.plan {
+  border: var(--line);
+  border-radius: 12px;
+  padding: 13px;
+  margin: 12px 0;
+  background: #101823;
+}
+.plan .signal {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-weight: 800;
+  font-size: 15px;
+  border-radius: 9px;
+  padding: 9px;
+  margin-bottom: 10px;
+}
+.plan > .mini {
+  text-align: center;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-size: 10px;
+  margin-bottom: 6px;
+}
+.plan.up .signal {
+  background: #123528;
+  color: var(--green);
+}
+.plan.down .signal {
+  background: #35121a;
+  color: var(--red);
+}
+.plan.wait .signal {
+  background: #222c39;
+  color: var(--muted);
+}
+.plan .signal svg {
+  width: 18px;
+}
+.planrows div {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--muted);
+  padding: 4px 0;
+}
+.planrows b {
+  color: #edf1f8;
+  font-weight: 650;
+}
+.planrows b.red {
+  color: var(--red);
+}
+.planrows b.green {
+  color: var(--green);
+}
+.plan .mini {
+  display: block;
+  margin: 9px 0;
+  line-height: 1.55;
+}
+.plan .outline {
+  width: 100%;
+  justify-content: center;
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
 @media (max-width: 760px) {
   .help span,
   .help {

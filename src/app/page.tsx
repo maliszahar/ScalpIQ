@@ -28,7 +28,14 @@ import {
   BookOpen,
   ScanSearch,
 } from "lucide-react";
-import { base, demo, fit, parse, Config } from "./engine";
+import {
+  base,
+  demo,
+  fit,
+  parse,
+  parseLong,
+  Config,
+} from "./engine";
 import { Chart, Meter, num, sign, time } from "./chart";
 import Guide from "./guide";
 import Scan from "./scan";
@@ -38,11 +45,20 @@ const defaults: Config = {
   slip: 0.02,
   threshold: 60,
   epochs: 35,
+  stop: 1.5,
+  tp: 2.25,
 };
 const tabs = ["Огляд", "Сканер", "Навчання", "Бектест"];
 const icons = [LayoutDashboard, ScanSearch, BrainCircuit, ChartNoAxesCombined];
-const names = ["Демо", "Binance", "CSV"];
+const names = ["Демо", "Binance", "CSV", "Binance · історія"];
 const windows = [1, 3, 5, 10, 15];
+const historyDays = [
+  [30, "30 днів"],
+  [90, "90 днів"],
+  [180, "180 днів"],
+  [365, "1 рік"],
+  [1095, "3 роки"],
+] as const;
 export default function Market() {
   const [coin, pair] = useState<string>("BTC"),
     [bars, load] = useState(() => demo("BTC")),
@@ -54,17 +70,39 @@ export default function Market() {
     [err, warn] = useState(""),
     [page, go] = useState(0),
     [tab, view] = useState(0),
-    [filter, choose] = useState("all");
+    [filter, choose] = useState("all"),
+    [hist, setHist] = useState({ busy: false, done: 0, target: 0, days: 30 });
   const dialog = useRef<HTMLDialogElement>(null),
-    file = useRef<HTMLInputElement>(null);
+    file = useRef<HTMLInputElement>(null),
+    cancel = useRef(false);
   const result = useMemo(() => fit(bars, cfg), [bars, cfg]);
-  const { log, acc, net, dd, baseline, trades, p, rsi } = result;
+  const {
+    log,
+    acc,
+    net,
+    dd,
+    baseline,
+    trades,
+    stops,
+    tps,
+    timed,
+    p,
+    rsi,
+    atr,
+  } = result;
   const up = p >= 0.5,
     score = 100 * Math.max(p, 1 - p),
     current = bars.at(-1)!,
     stamp = current.t + 60000,
     period = bars.slice(-60),
     change = (current.c / period[0].o - 1) * 100;
+  // торговий план: вхід за поточною ціною, стоп/тейк через ATR
+  const entry = current.c,
+    planStop = up ? entry - cfg.stop * atr : entry + cfg.stop * atr,
+    planTp = up ? entry + cfg.tp * atr : entry - cfg.tp * atr,
+    signal = score >= cfg.threshold,
+    riskPct = (Math.abs(entry - planStop) / entry) * 100,
+    rewardPct = (Math.abs(planTp - entry) / entry) * 100;
   function open(m: string) {
     warn("");
     edit(cfg);
@@ -95,7 +133,8 @@ export default function Market() {
           );
         next = parse(await r.json());
       } else if (f) {
-        if (f.size > 10000000) throw Error("Розмір файлу — до 10 МБ.");
+        if (f.size > 250000000)
+          throw Error("Розмір файлу — до 250 МБ (3 роки 1-хвилинних свічок).");
         const lines = (await f.text()).trim().split(/\r?\n/);
         if (!/^\d/.test(lines[0])) lines.shift();
         next = parse(
@@ -117,6 +156,53 @@ export default function Market() {
       wait(false);
     }
   }
+  // завантаження тривалої історії Binance (до 3 років) сторінками по 1000 свічок
+  async function loadHistory(days: number) {
+    const target = days * 1440;
+    cancel.current = false;
+    setHist({ busy: true, done: 0, target, days });
+    warn("");
+    try {
+      const pages: number[][][] = [];
+      let endTime: number | undefined;
+      let got = 0;
+      while (got < target && !cancel.current) {
+        const r = await fetch(
+          `/api/market?symbol=${coin}&limit=1000${endTime ? `&endTime=${endTime}` : ""}`,
+        );
+        if (!r.ok)
+          throw Error(
+            "Binance недоступний. Перевірте з’єднання. Дані не змінено.",
+          );
+        const rows: number[][] = await r.json();
+        if (!rows.length) break;
+        pages.push(rows);
+        got += rows.length;
+        endTime = rows[0][0] - 1;
+        setHist((s) => ({ ...s, done: s.done + rows.length }));
+        if (rows.length < 1000) break;
+        await new Promise((r) => setTimeout(r, 120));
+      }
+      if (cancel.current) {
+        warn("Завантаження скасовано. Дані не змінено.");
+        return;
+      }
+      const { bars: next, total } = parseLong(pages.reverse().flat());
+      load(next);
+      mode(3);
+      pair(coin);
+      show("");
+      if (total > next.length)
+        warn(
+          `Завантажено ${total.toLocaleString("uk-UA")} свічок, використано найдовшу безперервну ділянку: ${next.length.toLocaleString("uk-UA")}.`,
+        );
+    } catch (e) {
+      show("data");
+      warn((e as Error).message);
+    } finally {
+      setHist((s) => ({ ...s, busy: false }));
+    }
+  }
   function csv() {
     const a = document.createElement("a");
     a.download = coin + "-test.csv";
@@ -124,7 +210,7 @@ export default function Market() {
       new Blob(
         [
           [
-            "source,symbol,utc,horizon_min,open,close,direction,confidence_pct,correct,active,net_pct",
+            "source,symbol,utc,horizon_min,open,close,direction,confidence_pct,correct,active,exit_price,exit_kind,stop,tp,net_pct",
             ...log.map((v) =>
               [
                 names[source],
@@ -137,6 +223,10 @@ export default function Market() {
                 v.confidence,
                 v.hit,
                 v.active,
+                v.exit,
+                v.kind,
+                v.stop,
+                v.tp,
                 v.active ? v.net * 100 : "",
               ].join(","),
             ),
@@ -189,6 +279,8 @@ export default function Market() {
         [
           ["epochs", "Епохи навчання", 1, 100, 1],
           ["threshold", "Поріг для симуляції, %", 50, 100, 1],
+          ["stop", "Стоп-лосс, ×ATR", 0.2, 5, 0.1],
+          ["tp", "Тейк-профіт, ×ATR", 0.2, 8, 0.1],
           ["fee", "Комісія за сторону, %", 0, 2, 0.001],
           ["slip", "Спред і прослизання за сторону, %", 0, 2, 0.001],
         ] as const
@@ -350,6 +442,61 @@ export default function Market() {
                 {up ? <TrendingUp /> : <TrendingDown />}
                 {up ? "Зростання" : "Зниження"}
               </div>
+              <div
+                className={"plan " + (signal ? (up ? "up" : "down") : "wait")}
+              >
+                <div className="mini">Торговий план</div>
+                <div className="signal">
+                  {signal ? (
+                    up ? (
+                      <>
+                        <TrendingUp /> ВХІД LONG
+                      </>
+                    ) : (
+                      <>
+                        <TrendingDown /> ВХІД SHORT
+                      </>
+                    )
+                  ) : (
+                    <>
+                      <Clock3 /> ЧЕКАТИ
+                    </>
+                  )}
+                </div>
+                <div className="planrows">
+                  <div>
+                    Ціна входу (зараз)
+                    <b>{num(entry)}</b>
+                  </div>
+                  <div>
+                    Стоп-лосс · {cfg.stop}×ATR
+                    <b className="red">
+                      {num(planStop)} ({sign(-riskPct)})
+                    </b>
+                  </div>
+                  <div>
+                    Тейк-профіт · {cfg.tp}×ATR
+                    <b className="green">
+                      {num(planTp)} ({sign(rewardPct)})
+                    </b>
+                  </div>
+                  <div>
+                    Вихід за часом
+                    <b>{cfg.horizon} хв</b>
+                  </div>
+                </div>
+                <p className="mini">
+                  {signal
+                    ? `Сигнал активний: впевненість ${num(score, 1)}% ≥ порогу ${cfg.threshold}%. `
+                    : `Сигналу немає: впевненість ${num(score, 1)}% нижча за поріг ${cfg.threshold}%. `}
+                  Співвідношення ризик/прибуток — 1:
+                  {num(cfg.tp / cfg.stop, 2)}. Ризикуйте не більше 1–2%
+                  капіталу на угоду.
+                </p>
+                <button className="outline" onClick={() => open("guide")}>
+                  <BookOpen /> Як це працює?
+                </button>
+              </div>
               <div className="indicators">
                 <div>
                   RSI (14)<b>{num(rsi, 1)}</b>
@@ -378,10 +525,11 @@ export default function Market() {
                 Локальне навчання
               </h2>
               <p>
-                Модель логістичної регресії починає з нульових ваг. Вона оцінює
-                напрямок ціни через {cfg.horizon} хв за змінами ціни, трендом
-                EMA, RSI, формою свічки, обсягом і волатильністю. Готові моделі
-                та ключі API не потрібні.
+                Нейромережа (1 прихований шар) починає з нульових ваг. Вона
+                оцінює напрямок ціни через {cfg.horizon} хв за змінами ціни
+                (лаги 1–21 хв), трендом EMA, RSI, формою свічки, обсягом,
+                волатильністю, ATR і часом доби. Готові моделі та ключі API не
+                потрібні.
               </p>
               <h3>
                 {names[source]} · {coin}/USDT · {bars.length} свічок 1 хв
@@ -439,6 +587,9 @@ export default function Market() {
                   "Прибуткові",
                   trades ? num((result.wins / trades) * 100, 1) + "%" : "—",
                 ],
+                ["Стопи", stops],
+                ["Тейки", tps],
+                ["За часом", timed],
                 ["Після витрат", sign(net)],
                 ["Макс. просадка", num(dd) + "%"],
               ].map(([s, v]) => (
@@ -450,11 +601,13 @@ export default function Market() {
             </div>
             <p>
               Симуляція long/short без плеча на весь умовний капітал. Вхід за
-              відкриттям наступної хвилини, вихід через {cfg.horizon} хв, без
-              перекриття угод. Поріг оцінки — {cfg.threshold}%. Витрати за повну
-              угоду: {num((cfg.fee + cfg.slip) * 2, 3)}%. Затримки, доступність
-              шорту та ліквідність не враховані. Точність рахується для всіх{" "}
-              {log.length} прогнозів, не лише угод.
+              відкриттям наступної хвилини. Вихід — за стопом {cfg.stop}×ATR,
+              тейк-профітом {cfg.tp}×ATR або через {cfg.horizon} хв, що
+              спрацює раніше. Якщо стоп і тейк у межах однієї свічки — вважаємо
+              стоп (консервативно). Поріг входу — {cfg.threshold}%. Витрати за
+              повну угоду: {num((cfg.fee + cfg.slip) * 2, 3)}%. Затримки,
+              доступність шорту та ліквідність не враховані. Точність рахується
+              для всіх {log.length} прогнозів, не лише угод.
             </p>
           </section>
         ) : null}
@@ -612,9 +765,53 @@ export default function Market() {
               />
               <p>
                 CSV: timestamp,open,high,low,close,volume. Час Unix у секундах
-                або мс. 500–50 000 закритих свічок по 1 хв від старих до нових.
-                Файл обробляється у браузері. Binance оновлюється вручну.
+                або мс. 500–2 000 000 закритих свічок по 1 хв від старих до
+                нових (до 250 МБ). Файл обробляється у браузері. Binance
+                оновлюється вручну.
               </p>
+              <h3>Історія Binance для навчання</h3>
+              <p>
+                Завантажує до 3 років 1-хвилинних свічок {coin}/USDT прямо з
+                Binance. 3 роки ≈ 1,6 млн свічок: кілька хвилин завантаження та
+                ≈1 ГБ пам’яті браузера. Чим довша історія — тим чесніший
+                бектест.
+              </p>
+              {hist.busy ? (
+                <>
+                  <div className="progress">
+                    <i
+                      style={{
+                        width: `${Math.min(100, (100 * hist.done) / hist.target)}%`,
+                      }}
+                    />
+                  </div>
+                  <p className="mini">
+                    Завантажено {hist.done.toLocaleString("uk-UA")} з{" "}
+                    {hist.target.toLocaleString("uk-UA")} свічок. Не
+                    закривайте вікно…
+                  </p>
+                  <button
+                    className="outline"
+                    onClick={() => (cancel.current = true)}
+                  >
+                    <X /> Скасувати
+                  </button>
+                </>
+              ) : (
+                <div className="scanbar">
+                  {historyDays.map(([d, label]) => (
+                    <button
+                      key={d}
+                      className="outline"
+                      disabled={busy}
+                      onClick={() => loadHistory(d)}
+                    >
+                      <Download />
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )}
               {busy && "Завантаження…"}
               {err && <div className="red">{err}</div>}
             </>
